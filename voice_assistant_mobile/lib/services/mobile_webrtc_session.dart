@@ -247,6 +247,9 @@ class MobileWebRtcSession {
     }
 
     _channel = channel;
+    if (channel.state == RTCDataChannelState.RTCDataChannelOpen) {
+      _status('data_channel_open');
+    }
     channel.onDataChannelState = (state) => _status('data_channel_$state');
     channel.onMessage = (message) {
       if (message.isBinary ||
