@@ -262,3 +262,11 @@ def test_complete_signed_envelope_size_includes_signature():
             session_id="c" * 32, sequence=1, message_type="sdp.offer",
             payload=payload, sign=private.sign, now_ms=1_700_000_000_000,
         )
+
+
+def test_replay_guard_keeps_sender_watermark_until_longest_accepted_expiry():
+    guard = ReplayGuard()
+    guard.accept("c" * 32, "a" * 32, 2, "1" * 32, 5000, 1000)
+    guard.accept("c" * 32, "a" * 32, 3, "2" * 32, 3000, 1000)
+    with pytest.raises(SignalingEnvelopeError, match="out-of-order"):
+        guard.accept("c" * 32, "a" * 32, 1, "3" * 32, 6000, 3500)
