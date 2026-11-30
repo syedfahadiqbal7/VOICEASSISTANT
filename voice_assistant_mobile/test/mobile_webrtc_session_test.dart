@@ -100,4 +100,32 @@ void main() {
       );
     });
   });
+
+  group('Mobile WebRTC remote command envelope', () {
+    test('encodes allowlisted commands', () {
+      final encoded = MobileWebRtcSession.encodeRemoteCommand({
+        'type': 'user_message',
+        'text': 'hello',
+      });
+      expect(encoded, contains('"type":"remote.command"'));
+      expect(encoded, contains('"user_message"'));
+    });
+
+    test('rejects unsupported command types', () {
+      expect(
+        () => MobileWebRtcSession.encodeRemoteCommand({'type': 'shell'}),
+        throwsA(isA<MobileRelayException>()),
+      );
+    });
+
+    test('rejects oversized command envelopes', () {
+      expect(
+        () => MobileWebRtcSession.encodeRemoteCommand({
+          'type': 'user_message',
+          'text': 'x' * 5000,
+        }),
+        throwsA(isA<MobileRelayException>()),
+      );
+    });
+  });
 }
