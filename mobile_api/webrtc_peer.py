@@ -8,11 +8,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import queue
 import re
 import threading
 import time
 from typing import Any, Callable
+
+from mobile_api.webrtc_command_bridge import (
+    WebRtcCommandBridge,
+    WebRtcCommandBridgeError,
+    validate_remote_command,
+)
 
 _DATA_CHANNEL_LABEL = "voiceassistant.transport.v1"
 _MAX_SDP_BYTES = 16 * 1024
@@ -86,6 +93,7 @@ class DesktopWebRtcSession:
         remote_session_store=None,
         device_registry=None,
         on_status: Callable[[str], None] | None = None,
+        local_ws_url: str | None = None,
     ) -> None:
         if (
             not isinstance(desktop_id, str) or not re.fullmatch(r"[0-9a-f]{32}", desktop_id)
@@ -105,6 +113,12 @@ class DesktopWebRtcSession:
         self._remote_auth_ticket: str | None = None
         self._remote_auth_completed = False
         self._on_status = on_status
+        self._local_ws_url = local_ws_url or os.environ.get(
+            "VOICEASSISTANT_MOBILE_LOCAL_WS_URL", "ws://127.0.0.1:8765/ws"
+        )
+        self._command_requests: asyncio.Queue | None = None
+        self._bridge_stop: asyncio.Event | None = None
+        self._bridge_task: asyncio.Task | None = None
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._incoming: asyncio.Queue | None = None
@@ -207,6 +221,8 @@ class DesktopWebRtcSession:
             for item in self._ice_servers
         ]
         self._incoming = asyncio.Queue(maxsize=64)
+        self._command_requests = asyncio.Queue(maxsize=32)
+        self._bridge_stop = asyncio.Event()
         pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=servers))
         self._pc = pc
         channel = pc.createDataChannel(_DATA_CHANNEL_LABEL, ordered=True)
@@ -260,6 +276,8 @@ class DesktopWebRtcSession:
                 self._status("transport_ping_received")
             elif value["type"] == "remote.auth.proof":
                 self._complete_remote_authentication(value, channel)
+            elif value["type"] == "remote.command":
+                self._queue_remote_command(value)
             else:
                 self._status("data_channel_message_rejected")
 
@@ -304,6 +322,12 @@ class DesktopWebRtcSession:
                 )
                 self._status("answer_applied")
         finally:
+            if self._bridge_stop is not None:
+                self._bridge_stop.set()
+            if self._bridge_task is not None:
+                self._bridge_task.cancel()
+                await asyncio.gather(self._bridge_task, return_exceptions=True)
+                self._bridge_task = None
             await pc.close()
             self._pc = None
             self._channel = None
@@ -351,9 +375,65 @@ class DesktopWebRtcSession:
         self._remote_auth_completed = True
         self._remote_auth_ticket = result["access_ticket"]
         self._status("remote_auth_ready")
+        if self._bridge_task is not None:
+            self._bridge_task.cancel()
+        self._bridge_task = asyncio.create_task(self._run_command_bridge(channel))
+
+    def _queue_remote_command(self, value: dict[str, Any]) -> None:
+        if (
+            not self._remote_auth_completed
+            or self._remote_auth_ticket is None
+            or self._command_requests is None
+        ):
+            self._status("remote_command_unauthorized")
+            return
+        try:
+            validate_remote_command(value)
+            self._command_requests.put_nowait(value)
+        except (WebRtcCommandBridgeError, asyncio.QueueFull):
+            self._status("remote_command_rejected")
+
+    async def _run_command_bridge(self, channel) -> None:
+        ticket = self._remote_auth_ticket
+        challenge = self._remote_auth_challenge
+        requests = self._command_requests
+        stop_event = self._bridge_stop
+        if (
+            ticket is None or challenge is None or requests is None
+            or stop_event is None
+        ):
+            self._status("command_bridge_not_authorized")
+            return
+        try:
+            adapter = WebRtcCommandBridge(
+                local_ws_url=self._local_ws_url,
+                session_id=challenge["session_id"],
+                device_id=self._mobile_device_id,
+                access_ticket=ticket,
+            )
+            await adapter.run(
+                requests=requests,
+                send_response=lambda response: channel.send(json.dumps({
+                    "type": "remote.response", "response": response,
+                }, separators=(",", ":"), ensure_ascii=False)),
+                stop_event=stop_event,
+                on_status=self._status,
+            )
+        except WebRtcCommandBridgeError:
+            self._status("command_bridge_failed")
+        finally:
+            self._remote_auth_ticket = None
+            if self._remote_session_store is not None:
+                self._remote_session_store.revoke_session(challenge["session_id"])
+            self._remote_auth_completed = False
+            self._status("remote_session_ended")
 
     def close(self, timeout: float = 10.0) -> None:
         self._stop.set()
+        loop = self._loop
+        bridge_stop = self._bridge_stop
+        if loop is not None and bridge_stop is not None and loop.is_running():
+            loop.call_soon_threadsafe(bridge_stop.set)
         challenge = self._remote_auth_challenge
         if challenge is not None and self._remote_session_store is not None:
             self._remote_session_store.revoke_session(challenge["session_id"])
