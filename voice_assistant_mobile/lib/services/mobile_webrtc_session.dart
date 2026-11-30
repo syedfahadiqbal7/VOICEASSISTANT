@@ -268,38 +268,54 @@ class MobileWebRtcSession {
         _status('data_channel_message_rejected');
         return;
       }
-
       if (decoded is! Map<String, dynamic> || decoded['type'] is! String) {
         _status('data_channel_message_rejected');
         return;
       }
 
-      if (decoded['type'] == 'remote.auth.challenge') {
+      final type = decoded['type'];
+      if (type == 'remote.auth.challenge') {
         unawaited(_answerRemoteAuthChallenge(decoded, channel));
-      } else if (decoded['type'] == 'remote.auth.ready') {
-        if (decoded.keys.toSet().difference({
-              'type',
-              'session_id',
-              'expires_at_ms',
-            }).isNotEmpty ||
-            decoded.length != 3 ||
+        return;
+      }
+      if (type == 'remote.auth.ready') {
+        const fields = {'type', 'session_id', 'expires_at_ms'};
+        final expiry = decoded['expires_at_ms'];
+        if (decoded.keys.toSet().difference(fields).isNotEmpty ||
+            decoded.length != fields.length ||
             decoded['session_id'] is! String ||
-            !RegExp(r'^[0-9a-f]{32}
+            !RegExp(r'^[0-9a-f]{32}$')
+                .hasMatch(decoded['session_id'] as String) ||
+            expiry is! int ||
+            expiry <= DateTime.now().millisecondsSinceEpoch) {
+          _status('remote_auth_rejected');
+        } else {
+          _status('remote_auth_ready');
+        }
+        return;
+      }
+
+      if (type != 'transport.ping' && type != 'transport.pong') {
+        _status('data_channel_message_rejected');
+        return;
+      }
+      if (decoded.keys.toSet().difference({'type', 'nonce'}).isNotEmpty ||
+          decoded.length != 2 ||
+          decoded['nonce'] is! String ||
+          (decoded['nonce'] as String).length > 128) {
+        _status('data_channel_message_rejected');
+        return;
+      }
+      if (type == 'transport.ping') {
         unawaited(
           channel.send(
             RTCDataChannelMessage(
-              jsonEncode({
-                'type': 'transport.pong',
-                'nonce': decoded['nonce'],
-              }),
+              jsonEncode({'type': 'transport.pong', 'nonce': decoded['nonce']}),
             ),
           ),
         );
-      } else if (decoded['type'] == 'transport.pong') {
-        _status('transport_ping_received');
       } else {
-        // No remote-control command is recognized or dispatched here.
-        _status('data_channel_message_rejected');
+        _status('transport_ping_received');
       }
     };
   }
@@ -312,7 +328,7 @@ class MobileWebRtcSession {
       _status('remote_auth_rejected');
       return;
     }
-    const required = {
+    const fields = {
       'type',
       'protocol_version',
       'session_id',
@@ -320,94 +336,55 @@ class MobileWebRtcSession {
       'challenge',
       'expires_at_ms',
     };
-    final expiresAt = challenge['expires_at_ms'];
+    final expiry = challenge['expires_at_ms'];
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (challenge.keys.toSet().difference(required).isNotEmpty ||
-        challenge.length != required.length ||
+    final challengeText = challenge['challenge'];
+    final sessionId = challenge['session_id'];
+    if (challenge.keys.toSet().difference(fields).isNotEmpty ||
+        challenge.length != fields.length ||
         challenge['protocol_version'] != 1 ||
-        challenge['session_id'] is! String ||
-        !RegExp(r'^[0-9a-f]{32}    final channel = _channel;
-    if (_closed ||
-        channel == null ||
-        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
-      throw const MobileRelayException(
-        'WebRTC diagnostic channel is not open',
-      );
+        sessionId is! String ||
+        !RegExp(r'^[0-9a-f]{32}$').hasMatch(sessionId) ||
+        challenge['device_id'] != relay.mobileId ||
+        challengeText is! String ||
+        !RegExp(r'^[A-Za-z0-9_-]{20,128}$').hasMatch(challengeText) ||
+        expiry is! int ||
+        expiry <= now ||
+        expiry > now + 180000) {
+      _status('remote_auth_rejected');
+      return;
     }
 
-    final nonce = Random.secure().nextInt(1 << 32).toRadixString(16);
-    await channel.send(
-      RTCDataChannelMessage(
-        jsonEncode({'type': 'transport.ping', 'nonce': nonce}),
-      ),
-    );
-  }
-
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
-    await _relaySubscription?.cancel();
-    _relaySubscription = null;
-
-    final channel = _channel;
-    _channel = null;
-    await channel?.close();
-
-    final peer = _peer;
-    _peer = null;
-    await peer?.close();
-    await peer?.dispose();
-    _status('closed');
-  }
-
-  void _status(String value) {
+    _remoteAuthProofSent = true;
+    final proof = <String, dynamic>{
+      'protocol_version': 1,
+      'session_id': sessionId,
+      'device_id': relay.mobileId,
+      'challenge': challengeText,
+      'issued_at_ms': now,
+    };
     try {
-      onStatus?.call(value);
-    } catch (_) {
-      // Observability callbacks must not break WebRTC teardown or negotiation.
-    }
-  }
-}
-).hasMatch(decoded['session_id'] as String) ||
-            decoded['expires_at_ms'] is! int ||
-            (decoded['expires_at_ms'] as int) <=
-                DateTime.now().millisecondsSinceEpoch) {
-          _status('remote_auth_rejected');
-        } else {
-          _status('remote_auth_ready');
-        }
-      } else if (decoded['type'] == 'transport.ping' ||
-          decoded['type'] == 'transport.pong') {
-        if (decoded.keys.toSet().difference({'type', 'nonce'}).isNotEmpty ||
-            decoded.length != 2 ||
-            decoded['nonce'] is! String ||
-            (decoded['nonce'] as String).length > 128) {
-          _status('data_channel_message_rejected');
-          return;
-        }
-      } else {
-        _status('data_channel_message_rejected');
+      final signature = await MobileIdentityService().sign(
+        canonicalSignalingBytes(proof),
+      );
+      if (_closed ||
+          channel.state != RTCDataChannelState.RTCDataChannelOpen) {
         return;
       }
-
-      if (decoded['type'] == 'transport.ping') {
-        unawaited(
-          channel.send(
-            RTCDataChannelMessage(
-              jsonEncode({
-                'type': 'transport.pong',
-                'nonce': decoded['nonce'],
-              }),
-            ),
-          ),
-        );
-      } else if (decoded['type'] == 'transport.pong') {
-        _status('transport_ping_received');
-      } else {
-        // No remote-control command is recognized or dispatched here.
-        _status('data_channel_message_rejected');
-      }
-    };
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'remote.auth.proof',
+            ...proof,
+            'signature': base64Url.encode(signature).replaceAll('=', ''),
+          }),
+        ),
+      );
+      _status('remote_auth_proof_sent');
+    } catch (_) {
+      _remoteAuthProofSent = false;
+      _status('remote_auth_rejected');
+    }
   }
 
   Future<void> sendHealthPing() async {
