@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import queue
 import time
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from mobile_api.remote_sessions import RemoteSessionStore
+from mobile_api.signaling import canonical_json
 from mobile_api.webrtc_peer import (
     DesktopWebRtcSession,
     WebRtcPeerError,
@@ -54,6 +60,125 @@ def test_desktop_peer_rejects_misbound_signaling_before_enqueue():
             "message_type": "sdp.answer",
             "payload": {"type": "answer", "sdp": "v=0"},
         })
+
+
+
+class _RemoteAuthRegistry:
+    def __init__(self, public_key: bytes):
+        self.public_key = public_key
+        self.fingerprint = hashlib.sha256(public_key).hexdigest()
+
+    def get_device_identity(self, device_id):
+        return {
+            "algorithm": "Ed25519",
+            "public_key": base64.urlsafe_b64encode(self.public_key).decode().rstrip("="),
+            "fingerprint_sha256": self.fingerprint,
+        }
+
+
+class _CaptureDataChannel:
+    def __init__(self):
+        self.messages = []
+
+    def send(self, message):
+        self.messages.append(json.loads(message))
+
+
+def test_webrtc_remote_auth_proof_issues_local_only_ticket_and_revokes_on_close():
+    private_key = Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    registry = _RemoteAuthRegistry(public_key)
+    store = RemoteSessionStore()
+    device_id = "a" * 32
+    challenge = store.create_challenge(device_id, registry)
+    statuses = []
+    desktop = DesktopWebRtcSession(
+        outbound_signaling=queue.Queue(maxsize=2),
+        desktop_id="d" * 32,
+        mobile_device_id=device_id,
+        session_id="e" * 32,
+        remote_session_store=store,
+        device_registry=registry,
+        on_status=statuses.append,
+    )
+    desktop._remote_auth_challenge = challenge
+    channel = _CaptureDataChannel()
+    issued_at = int(time.time() * 1000)
+    proof = {
+        "protocol_version": 1,
+        "session_id": challenge["session_id"],
+        "device_id": device_id,
+        "challenge": challenge["challenge"],
+        "issued_at_ms": issued_at,
+    }
+    signature = private_key.sign(canonical_json(proof))
+    desktop._complete_remote_authentication({
+        "type": "remote.auth.proof",
+        **proof,
+        "signature": base64.urlsafe_b64encode(signature).decode().rstrip("="),
+    }, channel)
+
+    assert statuses[-1] == "remote_auth_ready"
+    assert len(channel.messages) == 1
+    assert channel.messages[0]["type"] == "remote.auth.ready"
+    assert "access_ticket" not in channel.messages[0]
+    assert desktop._remote_auth_ticket
+    assert store.authenticate(
+        session_id=challenge["session_id"],
+        device_id=device_id,
+        access_ticket=desktop._remote_auth_ticket,
+        registry=registry,
+    )
+    desktop.close()
+    assert store.state(challenge["session_id"]) == "unknown"
+
+
+def test_webrtc_remote_auth_rejects_invalid_signature_without_issuing_ticket():
+    private_key = Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    registry = _RemoteAuthRegistry(public_key)
+    store = RemoteSessionStore()
+    device_id = "a" * 32
+    challenge = store.create_challenge(device_id, registry)
+    statuses = []
+    desktop = DesktopWebRtcSession(
+        outbound_signaling=queue.Queue(maxsize=2),
+        desktop_id="d" * 32,
+        mobile_device_id=device_id,
+        session_id="e" * 32,
+        remote_session_store=store,
+        device_registry=registry,
+        on_status=statuses.append,
+    )
+    desktop._remote_auth_challenge = challenge
+    channel = _CaptureDataChannel()
+    issued_at = int(time.time() * 1000)
+    proof = {
+        "protocol_version": 1,
+        "session_id": challenge["session_id"],
+        "device_id": device_id,
+        "challenge": challenge["challenge"],
+        "issued_at_ms": issued_at,
+    }
+    wrong_signature = Ed25519PrivateKey.generate().sign(canonical_json(proof))
+    desktop._complete_remote_authentication({
+        "type": "remote.auth.proof",
+        **proof,
+        "signature": base64.urlsafe_b64encode(wrong_signature).decode().rstrip("="),
+    }, channel)
+
+    assert statuses[-1] == "remote_auth_rejected"
+    assert channel.messages == []
+    assert desktop._remote_auth_ticket is None
+    assert store.state(challenge["session_id"]) == "pending"
+    desktop.close()
+    assert store.state(challenge["session_id"]) == "unknown"
 
 
 def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
