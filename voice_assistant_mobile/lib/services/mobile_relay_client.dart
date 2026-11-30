@@ -22,9 +22,69 @@ class MobileRelayException implements Exception {
 /// Authenticated mobile-to-relay signaling socket. It does not establish
 /// WebRTC, authorize commands, or replace the existing direct desktop socket.
 class MobileRelayConnection {
-  MobileRelayConnection._(this._channel);
+  MobileRelayConnection._(
+    this._channel, {
+    required this.desktopId,
+    required this.mobileId,
+    required this.sessionId,
+    required this.desktopPublicKey,
+  });
 
   final WebSocketChannel _channel;
+  final String desktopId;
+  final String mobileId;
+  final String sessionId;
+  final String desktopPublicKey;
+  final SignalingEnvelopeService _signaling = SignalingEnvelopeService();
+  final SignalingReplayGuard _replayGuard = SignalingReplayGuard();
+  int _outboundSequence = 0;
+
+  static const Set<String> _allowedSignalingTypes = {
+    'sdp.offer', 'sdp.answer', 'ice.candidate', 'ice.complete',
+  };
+
+  /// Send only an end-to-end signed SDP/ICE envelope over the authenticated
+  /// relay. This method does not send or authorize remote-control commands.
+  Future<Map<String, dynamic>> sendSignaling({
+    required String messageType,
+    required Map<String, dynamic> payload,
+    int ttlMs = 30000,
+  }) async {
+    if (_closed) throw const MobileRelayException('Relay connection is closed');
+    if (!_allowedSignalingTypes.contains(messageType)) {
+      throw const MobileRelayException('Unsupported relay signaling message type');
+    }
+    final envelope = await _signaling.create(
+      senderId: mobileId,
+      recipientId: desktopId,
+      sessionId: sessionId,
+      sequence: ++_outboundSequence,
+      messageType: messageType,
+      payload: payload,
+      ttlMs: ttlMs,
+    );
+    final wire = jsonEncode(envelope);
+    if (utf8.encode(wire).length > _maxRelayFrameBytes) {
+      throw const MobileRelayException('Relay signaling frame exceeds its byte limit');
+    }
+    _channel.sink.add(wire);
+    return envelope;
+  }
+
+  Future<void> _acceptIncomingFrame(Map<String, dynamic> frame) async {
+    if (!_allowedSignalingTypes.contains(frame['message_type'])) {
+      throw const MobileRelayException('Relay frame is not an allowed signaling envelope');
+    }
+    final verified = await _signaling.verify(
+      envelope: frame,
+      publicKey: desktopPublicKey,
+      expectedSenderId: desktopId,
+      expectedRecipientId: mobileId,
+      expectedSessionId: sessionId,
+      replayGuard: _replayGuard,
+    );
+    if (!_frames.isClosed) _frames.add(verified);
+  }
   final StreamController<Map<String, dynamic>> _frames =
       StreamController<Map<String, dynamic>>.broadcast();
 
@@ -231,7 +291,13 @@ class MobileRelayConnection {
       socketUri,
       connectTimeout: const Duration(seconds: 10),
     );
-    final connection = MobileRelayConnection._(channel);
+    final connection = MobileRelayConnection._(
+      channel,
+      desktopId: grant['desktop_id'] as String,
+      mobileId: grant['mobile_id'] as String,
+      sessionId: grant['session_id'] as String,
+      desktopPublicKey: grant['desktop_public_key'] as String,
+    );
     final ready = Completer<void>();
     var authSent = false;
     final subscription = channel.stream.listen((dynamic raw) async {
@@ -251,7 +317,7 @@ class MobileRelayConnection {
           throw const MobileRelayException('Relay handshake frame is malformed');
         }
         if (ready.isCompleted) {
-          connection._frames.add(frame);
+          await connection._acceptIncomingFrame(frame);
           return;
         }
         if (!authSent) {
@@ -297,7 +363,11 @@ class MobileRelayConnection {
         }
         throw const MobileRelayException('Unexpected frame received before relay peer authentication');
       } catch (error, stack) {
-        if (!ready.isCompleted) ready.completeError(error, stack);
+        if (!ready.isCompleted) {
+          ready.completeError(error, stack);
+        } else if (!connection._frames.isClosed) {
+          connection._frames.addError(error, stack);
+        }
       }
     }, onError: (Object error, StackTrace stack) {
       if (!ready.isCompleted) {
