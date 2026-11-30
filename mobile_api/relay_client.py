@@ -69,6 +69,7 @@ def _relay_socket_url(relay_url: Any, session_id: Any) -> str:
 def _validate_payload(payload: Any, identity_store) -> tuple[dict[str, Any], str, str]:
     required = {
         "type", "version", "relay_url", "grant", "grant_signature",
+        "ice_servers", "ice_config_signature",
         "desktop_identity", "mobile_identity",
     }
     if not isinstance(payload, dict) or set(payload) != required:
@@ -134,6 +135,23 @@ def _validate_payload(payload: Any, identity_store) -> tuple[dict[str, Any], str
     signature = _decode_signature(payload["grant_signature"])
     if not identity_store.verify(desktop["public_key"], canonical_json(grant), signature):
         raise RelayClientError("Desktop relay grant signature is invalid")
+    from mobile_api.webrtc_peer import WebRtcPeerError, _validate_ice_servers
+    try:
+        ice_servers = _validate_ice_servers(payload["ice_servers"], grant["mobile_id"])
+    except WebRtcPeerError as error:
+        raise RelayClientError(str(error)) from error
+    ice_config = {
+        "protocol_version": 1,
+        "session_id": grant["session_id"],
+        "mobile_id": grant["mobile_id"],
+        "session_expires_at_ms": grant["session_expires_at_ms"],
+        "ice_servers": ice_servers,
+    }
+    ice_signature = _decode_signature(payload["ice_config_signature"])
+    if not identity_store.verify(
+        desktop["public_key"], canonical_json(ice_config), ice_signature
+    ):
+        raise RelayClientError("Desktop ICE configuration signature is invalid")
     endpoint = _relay_socket_url(payload["relay_url"], grant["session_id"])
     return grant, payload["grant_signature"], endpoint
 
