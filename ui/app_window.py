@@ -672,7 +672,11 @@ class AgenticVoiceAssistant(ctk.CTk):
                     "webrtc:offer_sent": "WebRTC offer sent. Waiting for the mobile answer...",
                     "webrtc:answer_applied": "Mobile answer verified and applied. Checking network connectivity...",
                     "webrtc:connected": "WebRTC peer connected successfully.",
-                    "webrtc:data_channel_open": "Encrypted diagnostic data channel is open. Remote commands are still disabled.",
+                    "webrtc:data_channel_open": "Secure WebRTC data channel is open. Authenticating the paired phone...",
+                    "webrtc:remote_auth_challenge_sent": "Verifying the paired phone's device identity...",
+                    "webrtc:remote_auth_ready": "Phone identity verified. Remote command bridge is not enabled yet.",
+                    "webrtc:remote_auth_rejected": "Phone identity verification failed.",
+                    "webrtc:remote_auth_challenge_failed": "Could not create a remote authorization challenge.",
                     "webrtc:ice_servers_not_configured": (
                         "No STUN/TURN servers are configured. Direct network paths may work, "
                         "but cross-network NAT traversal is not guaranteed."
@@ -714,6 +718,8 @@ class AgenticVoiceAssistant(ctk.CTk):
                         mobile_device_id=selected["device_id"],
                         session_id=payload["grant"]["session_id"],
                         ice_servers=ice_servers,
+                        remote_session_store=remote_session_store,
+                        device_registry=mobile_devices,
                         on_status=report_webrtc_status,
                     )
                     peer.start()
