@@ -78,12 +78,21 @@ class DesktopWebRtcSession:
         self,
         *,
         outbound_signaling: queue.Queue,
+        desktop_id: str,
         mobile_device_id: str,
+        session_id: str,
         ice_servers: list[dict[str, Any]] | None = None,
         on_status: Callable[[str], None] | None = None,
     ) -> None:
+        if (
+            not isinstance(desktop_id, str) or not re.fullmatch(r"[0-9a-f]{32}", desktop_id)
+            or not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f]{32}", session_id)
+        ):
+            raise WebRtcPeerError("Invalid desktop or relay session identity")
         self._outbound = outbound_signaling
+        self._desktop_id = desktop_id
         self._mobile_device_id = mobile_device_id
+        self._session_id = session_id
         self._ice_servers = _validate_ice_servers(ice_servers or [], mobile_device_id)
         self._on_status = on_status
         self._thread: threading.Thread | None = None
@@ -120,10 +129,14 @@ class DesktopWebRtcSession:
     def handle_signaling(self, envelope: dict[str, Any]) -> None:
         if self._stop.is_set() or self._loop is None or self._incoming is None:
             raise WebRtcPeerError("WebRTC peer is not accepting signaling")
-        if not isinstance(envelope, dict) or envelope.get("message_type") not in {
-            "sdp.answer", "ice.complete",
-        }:
-            raise WebRtcPeerError("Unsupported or unverified WebRTC signaling message")
+        if (
+            not isinstance(envelope, dict)
+            or envelope.get("sender_id") != self._mobile_device_id
+            or envelope.get("recipient_id") != self._desktop_id
+            or envelope.get("session_id") != self._session_id
+            or envelope.get("message_type") not in {"sdp.answer", "ice.complete"}
+        ):
+            raise WebRtcPeerError("Unsupported, misbound, or unverified WebRTC signaling message")
         self._loop.call_soon_threadsafe(self._enqueue_incoming, envelope)
 
     def _enqueue_incoming(self, envelope: dict[str, Any]) -> None:
