@@ -56,6 +56,8 @@ fingerprint
 use-auth-secret
 static-auth-secret=<same-random-secret-as-VOICEASSISTANT_TURN_SHARED_SECRET>
 realm=turn.example.com
+cert=/etc/letsencrypt/live/turn.example.com/fullchain.pem
+pkey=/etc/letsencrypt/live/turn.example.com/privkey.pem
 no-cli
 no-multicast-peers
 no-loopback-peers
@@ -63,7 +65,7 @@ min-port=49160
 max-port=49200
 ```
 
-Open the configured STUN/TURN listener ports and the UDP relay port range in
+Open UDP/TCP 3478, TCP 5349, and the configured UDP relay port range in
 the TURN host firewall and upstream network firewall. Enable TLS certificates
 and monitoring before production use. Restrict administrative access to the
 TURN host; do not expose the coturn CLI.
