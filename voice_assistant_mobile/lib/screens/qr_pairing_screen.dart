@@ -115,6 +115,7 @@ class _QrPairingScreenState extends State<QrPairingScreen> {
       }
       final service = context.read<WebSocketService>();
       if (isRelaySession) {
+        await MobileWebRtcSession.disconnectActive();
         final relay = await MobileRelayConnection.connectFromQr(raw);
         final webrtc = MobileWebRtcSession(
           relay: relay,
