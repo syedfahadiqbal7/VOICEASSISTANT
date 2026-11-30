@@ -134,7 +134,7 @@ class MobileRelayConnection {
   /// Strict structural validation, also used by unit tests before any network
   /// operation is attempted.
   static Map<String, dynamic> parsePayload(String raw) {
-    if (raw.length > 16384) {
+    if (utf8.encode(raw).length > 16 * 1024) {
       throw const MobileRelayException('Relay QR exceeds its size limit');
     }
     dynamic value;
