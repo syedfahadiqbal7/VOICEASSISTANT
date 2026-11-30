@@ -88,6 +88,16 @@ def test_issues_signed_grant_bound_to_both_enrolled_identities():
 
     signature = base64.urlsafe_b64decode(payload["grant_signature"] + "==")
     identity.key.public_key().verify(signature, canonical_json(grant))
+    assert payload["ice_servers"] == []
+    ice_config = {
+        "protocol_version": 1,
+        "session_id": grant["session_id"],
+        "mobile_id": grant["mobile_id"],
+        "session_expires_at_ms": grant["session_expires_at_ms"],
+        "ice_servers": payload["ice_servers"],
+    }
+    ice_signature = base64.urlsafe_b64decode(payload["ice_config_signature"] + "==")
+    identity.key.public_key().verify(ice_signature, canonical_json(ice_config))
     assert payload["desktop_identity"]["fingerprint_sha256"] == hashlib.sha256(
         base64.urlsafe_b64decode(identity.public_key + "=")
     ).hexdigest()
@@ -155,6 +165,40 @@ def test_rejects_session_lifetime_not_longer_than_qr_or_over_eight_hours():
         create_relay_qr_payload(**args, session_ttl_seconds=120)
     with pytest.raises(RelayGrantError, match="8 hours"):
         create_relay_qr_payload(**args, session_ttl_seconds=8 * 60 * 60 + 1)
+
+
+def test_signs_device_bound_ephemeral_ice_configuration():
+    identity = FakeIdentityStore()
+    registry = FakeRegistry()
+    now_seconds = 1_800_000_000
+    secret = "t" * 48
+    ice_servers = [{
+        "urls": ["turn:turn.example.net:3478"],
+        "username": f"{now_seconds + 4 * 60 * 60 + 300}:{registry.device_id}",
+        "credential": "opaque-credential",
+    }]
+    payload = create_relay_qr_payload(
+        device_id=registry.device_id,
+        relay_url="wss://relay.example.com",
+        audience="voiceassistant-relay",
+        identity_store=identity,
+        device_registry=registry,
+        ttl_seconds=120,
+        session_ttl_seconds=4 * 60 * 60,
+        ice_servers=ice_servers,
+        now_ms=now_seconds * 1000,
+    )
+    grant = payload["grant"]
+    signed_config = {
+        "protocol_version": 1,
+        "session_id": grant["session_id"],
+        "mobile_id": grant["mobile_id"],
+        "session_expires_at_ms": grant["session_expires_at_ms"],
+        "ice_servers": payload["ice_servers"],
+    }
+    signature = base64.urlsafe_b64decode(payload["ice_config_signature"] + "==")
+    identity.key.public_key().verify(signature, canonical_json(signed_config))
+    assert secret not in str(payload)
 
 
 def test_rejects_invalid_ttl_and_device_id():
