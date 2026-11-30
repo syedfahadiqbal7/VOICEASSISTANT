@@ -694,7 +694,9 @@ class AgenticVoiceAssistant(ctk.CTk):
                     )
                     peer = DesktopWebRtcSession(
                         outbound_signaling=outbound_signaling,
+                        desktop_id=payload["grant"]["desktop_id"],
                         mobile_device_id=selected["device_id"],
+                        session_id=payload["grant"]["session_id"],
                         ice_servers=ice_servers,
                         on_status=lambda value: report_status("webrtc:" + value),
                     )
