@@ -91,14 +91,24 @@ class MobileWebRtcSession {
       throw const MobileRelayException('WebRTC session has already started');
     }
     _relaySubscription = relay.frames.listen(
-      (envelope) => unawaited(_handleEnvelope(envelope)),
-      onError: (Object error, StackTrace stack) => _status('signaling_error'),
+      _dispatchEnvelope,
+      onError: (Object error, StackTrace stack) {
+        _status('signaling_error');
+        unawaited(close());
+      },
     );
     // The desktop can send its offer immediately after relay peer_ready. Keep
     // frames received between relay authentication and this subscription.
     for (final envelope in relay.takePendingFrames()) {
       await _handleEnvelope(envelope);
     }
+  }
+
+  void _dispatchEnvelope(Map<String, dynamic> envelope) {
+    unawaited(_handleEnvelope(envelope).catchError((Object error, StackTrace stack) {
+      _status('signaling_error');
+      unawaited(close());
+    }));
   }
 
   Future<void> _handleEnvelope(Map<String, dynamic> envelope) async {
