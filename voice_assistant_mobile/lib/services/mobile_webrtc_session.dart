@@ -138,6 +138,10 @@ class MobileWebRtcSession {
         _status('signaling_error');
         unawaited(disconnectActive());
       },
+      onDone: () {
+        _status('relay_closed');
+        unawaited(disconnectActive());
+      },
     );
 
     // The desktop can send its offer immediately after relay peer_ready. Keep
