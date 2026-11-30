@@ -15,9 +15,9 @@ const int _maxDataChannelMessageBytes = 4096;
 /// Negotiates WebRTC over an authenticated relay and proves the enrolled
 /// mobile identity over the resulting encrypted DataChannel.
 ///
-/// Only diagnostic ping/pong and the one-time authorization proof are handled.
-/// Desktop commands, screen capture, microphone and camera access are not
-/// implemented here.
+/// Handles diagnostic ping/pong, one-time authorization proof, and a bounded
+/// allowlisted command protocol over the authenticated encrypted DataChannel.
+/// Screen capture, microphone and camera access are not implemented here.
 class MobileWebRtcSession {
   MobileWebRtcSession({
     required this.relay,
@@ -45,6 +45,9 @@ class MobileWebRtcSession {
   bool _remoteAuthReady = false;
   final StreamController<Map<String, dynamic>> _remoteResponses =
       StreamController<Map<String, dynamic>>.broadcast();
+  final Completer<void> _commandReady = Completer<void>();
+
+  Future<void> get commandReady => _commandReady.future;
 
   Stream<Map<String, dynamic>> get remoteResponses => _remoteResponses.stream;
   String? _remoteAuthSessionId;
@@ -338,6 +341,7 @@ class MobileWebRtcSession {
         } else {
           _remoteAuthExpiryMs = expiry;
           _remoteAuthReady = true;
+          if (!_commandReady.isCompleted) _commandReady.complete();
           _status('remote_auth_ready');
         }
         return;
@@ -477,6 +481,9 @@ class MobileWebRtcSession {
     if (_closed) return;
     _closed = true;
     _remoteAuthReady = false;
+    if (!_commandReady.isCompleted) {
+      _commandReady.completeError(const MobileRelayException('Remote command session closed before authorization'));
+    }
     await _remoteResponses.close();
     await _relaySubscription?.cancel();
     _relaySubscription = null;
