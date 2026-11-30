@@ -118,11 +118,8 @@ class SignalingEnvelopeService {
     return signed;
   }
 
-
   /// Verify a peer envelope against the already-pinned peer key.
-  ///
-  /// Callers must resolve [publicKey] from the enrolled desktop/mobile
-  /// identity store, never from the untrusted envelope itself.
+  /// The caller must resolve [publicKey] from its enrolled identity store.
   Future<Map<String, dynamic>> verify({
     required Map<String, dynamic> envelope,
     required String publicKey,
@@ -133,17 +130,9 @@ class SignalingEnvelopeService {
     int? nowMs,
   }) async {
     const fields = {
-      'protocol_version',
-      'sender_id',
-      'recipient_id',
-      'session_id',
-      'message_id',
-      'sequence',
-      'issued_at_ms',
-      'expires_at_ms',
-      'message_type',
-      'payload',
-      'signature',
+      'protocol_version', 'sender_id', 'recipient_id', 'session_id',
+      'message_id', 'sequence', 'issued_at_ms', 'expires_at_ms',
+      'message_type', 'payload', 'signature',
     };
     if (envelope.keys.toSet().difference(fields).isNotEmpty ||
         envelope.keys.toSet().length != fields.length ||
@@ -151,44 +140,17 @@ class SignalingEnvelopeService {
         envelope['sender_id'] != expectedSenderId ||
         envelope['recipient_id'] != expectedRecipientId ||
         envelope['session_id'] != expectedSessionId ||
-        !_isId(expectedSenderId) ||
-        !_isId(expectedRecipientId) ||
+        !_isId(expectedSenderId) || !_isId(expectedRecipientId) ||
         !_isId(expectedSessionId) ||
         envelope['message_id'] is! String ||
-        !RegExp(r'^[0-9a-f]{32} => RegExp(r'^[0-9a-f]{32}$').hasMatch(value);
-
-  static String _newMessageId() {
-    // 128 bits from the platform CSPRNG; UUID formatting is normalized to hex.
-    final random = List<int>.generate(16, (_) => _secureRandomByte());
-    random[6] = (random[6] & 0x0f) | 0x40;
-    random[8] = (random[8] & 0x3f) | 0x80;
-    return random.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-  }
-
-  static final math.Random _random = math.Random.secure();
-  static int _secureRandomByte() => _random.nextInt(256);
-}
-).hasMatch(envelope['message_id'] as String) ||
+        !RegExp(r'^[0-9a-f]{32}$').hasMatch(envelope['message_id'] as String) ||
         envelope['sequence'] is! int ||
         (envelope['sequence'] as int) < 1 ||
         (envelope['sequence'] as int) > _maxSafeInteger ||
         envelope['issued_at_ms'] is! int ||
         envelope['expires_at_ms'] is! int ||
         envelope['message_type'] is! String ||
-        !RegExp(r'^[a-z][a-z0-9_.-]{0,63} => RegExp(r'^[0-9a-f]{32}$').hasMatch(value);
-
-  static String _newMessageId() {
-    // 128 bits from the platform CSPRNG; UUID formatting is normalized to hex.
-    final random = List<int>.generate(16, (_) => _secureRandomByte());
-    random[6] = (random[6] & 0x0f) | 0x40;
-    random[8] = (random[8] & 0x3f) | 0x80;
-    return random.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-  }
-
-  static final math.Random _random = math.Random.secure();
-  static int _secureRandomByte() => _random.nextInt(256);
-}
-).hasMatch(envelope['message_type'] as String) ||
+        !RegExp(r'^[a-z][a-z0-9_.-]{0,63}$').hasMatch(envelope['message_type'] as String) ||
         envelope['payload'] is! Map<String, dynamic> ||
         envelope['signature'] is! String) {
       throw const SignalingEnvelopeException('Signaling envelope fields are invalid');
@@ -197,35 +159,20 @@ class SignalingEnvelopeService {
     final now = nowMs ?? DateTime.now().toUtc().millisecondsSinceEpoch;
     final issued = envelope['issued_at_ms'] as int;
     final expires = envelope['expires_at_ms'] as int;
-    if (issued < 0 || expires < 0 ||
-        issued > now + 10000 ||
-        expires <= now ||
-        expires <= issued ||
+    if (issued < 0 || expires < 0 || issued > now + 10000 ||
+        expires <= now || expires <= issued ||
         expires - issued > _maxSignalingTtlMs ||
         issued < now - _maxSignalingTtlMs - 10000) {
       throw const SignalingEnvelopeException('Signaling envelope is expired or has an invalid lifetime');
     }
 
     final encodedSignature = envelope['signature'] as String;
-    if (!RegExp(r'^[A-Za-z0-9_-]{86} => RegExp(r'^[0-9a-f]{32}$').hasMatch(value);
-
-  static String _newMessageId() {
-    // 128 bits from the platform CSPRNG; UUID formatting is normalized to hex.
-    final random = List<int>.generate(16, (_) => _secureRandomByte());
-    random[6] = (random[6] & 0x0f) | 0x40;
-    random[8] = (random[8] & 0x3f) | 0x80;
-    return random.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-  }
-
-  static final math.Random _random = math.Random.secure();
-  static int _secureRandomByte() => _random.nextInt(256);
-}
-).hasMatch(encodedSignature)) {
+    if (!RegExp(r'^[A-Za-z0-9_-]{86}$').hasMatch(encodedSignature)) {
       throw const SignalingEnvelopeException('Signaling signature is malformed');
     }
     List<int> signature;
     try {
-      signature = base64Url.decode('$encodedSignature==');
+      signature = base64Url.decode(encodedSignature + '==');
       if (signature.length != 64 ||
           base64Url.encode(signature).replaceAll('=', '') != encodedSignature) {
         throw const FormatException();
@@ -242,7 +189,6 @@ class SignalingEnvelopeService {
     )) {
       throw const SignalingEnvelopeException('Signaling envelope signature verification failed');
     }
-
     replayGuard.accept(
       sessionId: expectedSessionId,
       senderId: expectedSenderId,
@@ -253,7 +199,6 @@ class SignalingEnvelopeService {
     );
     return unsigned;
   }
-
   static bool _isId(String value) => RegExp(r'^[0-9a-f]{32}$').hasMatch(value);
 
   static String _newMessageId() {
@@ -269,7 +214,7 @@ class SignalingEnvelopeService {
 }
 
 
-/// Bounded, in-memory replay protection. Create one guard per live session.
+/// Bounded in-memory replay protection. Use one guard per live session.
 class SignalingReplayGuard {
   SignalingReplayGuard({this.maxEntries = 20000}) {
     if (maxEntries < 1 || maxEntries > 20000) {
@@ -298,9 +243,9 @@ class SignalingReplayGuard {
       _highestSequence.remove(key);
       return true;
     });
-    final senderKey = '$sessionId:$senderId';
-    final sequenceKey = '$senderKey:$sequence';
-    final messageKey = '$senderKey:$messageId';
+    final senderKey = sessionId + ':' + senderId;
+    final sequenceKey = senderKey + ':' + sequence.toString();
+    final messageKey = senderKey + ':' + messageId;
     final highest = _highestSequence[senderKey];
     if ((highest != null && sequence <= highest) ||
         _sequenceExpiry.containsKey(sequenceKey) ||
