@@ -11,10 +11,13 @@ import 'package:web_socket_channel/io.dart';
 
 import 'mobile_identity_service.dart';
 import 'signaling_envelope.dart';
+import 'mobile_webrtc_session.dart';
 
 class WebSocketService extends ChangeNotifier {
   WebSocketChannel? _channel;
   StreamSubscription? _sub;
+  StreamSubscription<Map<String, dynamic>>? _webrtcResponseSub;
+  MobileWebRtcSession? _webrtcSession;
   Timer? _connectTimeout;
   Timer? _reconnectTimer;
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
@@ -905,8 +908,89 @@ class WebSocketService extends ChangeNotifier {
     });
   }
 
+  /// Route the existing app command surface over an authenticated WebRTC session.
+  /// The direct desktop socket is closed so commands cannot accidentally fall
+  /// back to an unencrypted or stale network path.
+  void attachWebRtcSession(MobileWebRtcSession session) {
+    _manualDisconnect = true;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    ++_connectionGeneration;
+    _connectTimeout?.cancel();
+    _connectTimeout = null;
+    unawaited(_sub?.cancel());
+    _sub = null;
+    final oldChannel = _channel;
+    _channel = null;
+    unawaited(oldChannel?.sink.close());
+    unawaited(_webrtcResponseSub?.cancel());
+    _webrtcSession = session;
+    _webrtcResponseSub = session.remoteResponses.listen(
+      (response) => _handleMessage(jsonEncode(response)),
+      onError: (Object error) {
+        lastError = 'Secure remote command channel failed';
+        isConnected = false;
+        isConnecting = false;
+        statusMessage = 'Remote connection lost';
+        statusColor = '#E74C3C';
+        notifyListeners();
+      },
+      onDone: () {
+        if (!identical(_webrtcSession, session)) return;
+        _webrtcSession = null;
+        isConnected = false;
+        isConnecting = false;
+        statusMessage = 'Remote connection closed';
+        statusColor = '#E74C3C';
+        notifyListeners();
+      },
+    );
+    isConnected = false;
+    isConnecting = true;
+    statusMessage = 'Authenticating secure remote connection...';
+    statusColor = '#F39C12';
+    lastError = null;
+    notifyListeners();
+
+    session.commandReady.then((_) {
+      if (!identical(_webrtcSession, session)) return;
+      isConnecting = false;
+      isConnected = true;
+      statusMessage = 'Connected securely via WebRTC relay';
+      statusColor = '#27AE60';
+      lastError = null;
+      notifyListeners();
+      requestSessionState();
+      requestSchedules();
+      requestScheduleHistory();
+    }).catchError((Object error) {
+      if (!identical(_webrtcSession, session)) return;
+      _webrtcSession = null;
+      isConnecting = false;
+      isConnected = false;
+      statusMessage = 'Secure remote connection failed';
+      statusColor = '#E74C3C';
+      lastError = error.toString();
+      notifyListeners();
+    });
+  }
+
+  void _sendWebRtcCommand(Map<String, dynamic> payload) {
+    final session = _webrtcSession;
+    if (session == null) return;
+    unawaited(session.sendRemoteCommand(payload).catchError((Object error) {
+      lastError = 'Could not send remote command: $error';
+      notifyListeners();
+    }));
+  }
+
   void disconnect() {
     _manualDisconnect = true;
+    final remoteSession = _webrtcSession;
+    _webrtcSession = null;
+    unawaited(_webrtcResponseSub?.cancel());
+    _webrtcResponseSub = null;
+    if (remoteSession != null) unawaited(MobileWebRtcSession.disconnectActive());
     unawaited(_setAutoConnect(false));
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
@@ -936,26 +1020,34 @@ class WebSocketService extends ChangeNotifier {
   }
 
   void sendMessage(String text) {
-    if (!isConnected || _channel == null) return;
-    _channel!.sink.add(jsonEncode({
-      "type": "user_message",
-      "text": text,
-    }));
+    if (!isConnected) return;
+    final payload = {"type": "user_message", "text": text};
+    if (_webrtcSession != null) {
+      _sendWebRtcCommand(payload);
+      return;
+    }
+    if (_channel == null) return;
+    _channel!.sink.add(jsonEncode(payload));
   }
 
   void sendApproval(bool approved) {
     if (!isConnected ||
-        _channel == null ||
+        (_channel == null && _webrtcSession == null) ||
         securityRequestId == null ||
         approvalSubmitting) {
       return;
     }
     try {
-      _channel!.sink.add(jsonEncode({
+      final payload = {
         "type": "approval_response",
         "request_id": securityRequestId,
         "approved": approved,
-      }));
+      };
+      if (_webrtcSession != null) {
+        _sendWebRtcCommand(payload);
+      } else {
+        _channel!.sink.add(jsonEncode(payload));
+      }
       approvalSubmitting = true;
       lastError = null;
       _approvalTimeout?.cancel();
@@ -995,7 +1087,12 @@ class WebSocketService extends ChangeNotifier {
   }
 
   void _sendRaw(Map<String, dynamic> payload) {
-    if (!isConnected || _channel == null) return;
+    if (!isConnected) return;
+    if (_webrtcSession != null) {
+      _sendWebRtcCommand(payload);
+      return;
+    }
+    if (_channel == null) return;
     _channel!.sink.add(jsonEncode(payload));
   }
 
