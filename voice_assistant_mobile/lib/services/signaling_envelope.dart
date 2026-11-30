@@ -159,7 +159,8 @@ class SignalingEnvelopeService {
     final now = nowMs ?? DateTime.now().toUtc().millisecondsSinceEpoch;
     final issued = envelope['issued_at_ms'] as int;
     final expires = envelope['expires_at_ms'] as int;
-    if (issued < 0 || expires < 0 || issued > now + 10000 ||
+    if (now < 0 || now > _maxSafeInteger || issued < 0 || issued > _maxSafeInteger ||
+        expires < 0 || expires > _maxSafeInteger || issued > now + 10000 ||
         expires <= now || expires <= issued ||
         expires - issued > _maxSignalingTtlMs ||
         issued < now - _maxSignalingTtlMs - 10000) {
@@ -181,6 +182,8 @@ class SignalingEnvelopeService {
       throw const SignalingEnvelopeException('Signaling signature is not canonical Ed25519 base64url');
     }
 
+    // Bound the complete wire envelope, including its signature field.
+    canonicalSignalingBytes(envelope);
     final unsigned = Map<String, dynamic>.from(envelope)..remove('signature');
     if (!await MobileIdentityService.verify(
       publicKey: publicKey,
@@ -258,7 +261,8 @@ class SignalingReplayGuard {
       throw const SignalingEnvelopeException('Signaling replay-protection capacity reached');
     }
     _highestSequence[senderKey] = sequence;
-    _senderExpiry[senderKey] = expiresAtMs;
+    final previousExpiry = _senderExpiry[senderKey] ?? 0;
+    _senderExpiry[senderKey] = math.max(previousExpiry, expiresAtMs);
     _sequenceExpiry[sequenceKey] = expiresAtMs;
     _messageExpiry[messageKey] = expiresAtMs;
   }
