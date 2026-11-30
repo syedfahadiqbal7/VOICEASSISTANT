@@ -42,6 +42,11 @@ class MobileWebRtcSession {
   bool _closed = false;
   bool _offerHandled = false;
   bool _remoteAuthProofSent = false;
+  bool _remoteAuthReady = false;
+  final StreamController<Map<String, dynamic>> _remoteResponses =
+      StreamController<Map<String, dynamic>>.broadcast();
+
+  Stream<Map<String, dynamic>> get remoteResponses => _remoteResponses.stream;
   String? _remoteAuthSessionId;
   int? _remoteAuthExpiryMs;
 
@@ -282,6 +287,19 @@ class MobileWebRtcSession {
         unawaited(_answerRemoteAuthChallenge(decoded, channel));
         return;
       }
+      if (type == 'remote.response') {
+        final response = decoded['response'];
+        if (decoded.keys.toSet().difference({'type', 'response'}).isNotEmpty ||
+            decoded.length != 2 ||
+            !_remoteAuthReady ||
+            response is! Map<String, dynamic> ||
+            utf8.encode(jsonEncode(response)).length > _maxDataChannelMessageBytes) {
+          _status('remote_response_rejected');
+        } else {
+          _remoteResponses.add(Map<String, dynamic>.from(response));
+        }
+        return;
+      }
       if (type == 'remote.auth.ready') {
         const fields = {'type', 'session_id', 'expires_at_ms'};
         final expiry = decoded['expires_at_ms'];
@@ -296,6 +314,7 @@ class MobileWebRtcSession {
             expiry > (_remoteAuthExpiryMs ?? 0) + 600000) {
           _status('remote_auth_rejected');
         } else {
+          _remoteAuthReady = true;
           _status('remote_auth_ready');
         }
         return;
@@ -397,6 +416,39 @@ class MobileWebRtcSession {
     }
   }
 
+  Future<void> sendRemoteCommand(Map<String, dynamic> request) async {
+    final channel = _channel;
+    const allowedTypes = {
+      'ping',
+      'get_session_state',
+      'list_schedules',
+      'list_schedule_history',
+      'user_message',
+      'cancel_schedule',
+      'undo_last',
+      'approval_response',
+    };
+    if (_closed ||
+        !_remoteAuthReady ||
+        _remoteAuthExpiryMs == null ||
+        _remoteAuthExpiryMs! <= DateTime.now().millisecondsSinceEpoch ||
+        channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw const MobileRelayException(
+        'Authenticated remote command channel is not ready',
+      );
+    }
+    final type = request['type'];
+    if (type is! String || !allowedTypes.contains(type)) {
+      throw const MobileRelayException('Remote command type is not supported');
+    }
+    final encoded = jsonEncode({'type': 'remote.command', 'request': request});
+    if (utf8.encode(encoded).length > _maxDataChannelMessageBytes) {
+      throw const MobileRelayException('Remote command exceeds the message size limit');
+    }
+    await channel.send(RTCDataChannelMessage(encoded));
+  }
+
   Future<void> sendHealthPing() async {
     final channel = _channel;
     if (_closed ||
@@ -418,6 +470,8 @@ class MobileWebRtcSession {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _remoteAuthReady = false;
+    await _remoteResponses.close();
     await _relaySubscription?.cancel();
     _relaySubscription = null;
 
