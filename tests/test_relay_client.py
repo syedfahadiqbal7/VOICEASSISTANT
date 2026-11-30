@@ -237,6 +237,17 @@ def test_authenticated_relay_session_remains_open_after_qr_wait_deadline(monkeyp
     assert "peer_authenticated" in statuses
 
 
+def test_client_rejects_ice_configuration_tampering():
+    identity, payload = _payload()
+    payload["ice_servers"] = [{"urls": ["stun:attacker.example.net:3478"]}]
+    with pytest.raises(RelayClientError, match="ICE configuration signature"):
+        run_desktop_relay_session(
+            payload,
+            identity_store=identity,
+            stop_event=threading.Event(),
+        )
+
+
 def test_client_rejects_qr_grant_for_another_desktop_identity():
     identity, payload = _payload()
     payload["grant"]["desktop_id"] = "d" * 32
