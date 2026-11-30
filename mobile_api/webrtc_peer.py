@@ -275,6 +275,16 @@ class DesktopWebRtcSession:
 
     def close(self, timeout: float = 10.0) -> None:
         self._stop.set()
+        loop = self._loop
+        peer = self._pc
+        if loop is not None and peer is not None and loop.is_running():
+            try:
+                close_future = asyncio.run_coroutine_threadsafe(peer.close(), loop)
+                close_future.result(timeout=max(0.1, min(timeout / 2, 5.0)))
+            except Exception:
+                self._status("peer_close_requested")
         thread = self._thread
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=max(0.1, min(timeout, 30.0)))
+            if thread.is_alive():
+                self._status("close_timeout")
