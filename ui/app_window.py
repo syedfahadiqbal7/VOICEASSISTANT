@@ -674,7 +674,12 @@ class AgenticVoiceAssistant(ctk.CTk):
                     "webrtc:connected": "WebRTC peer connected successfully.",
                     "webrtc:data_channel_open": "Secure WebRTC data channel is open. Authenticating the paired phone...",
                     "webrtc:remote_auth_challenge_sent": "Verifying the paired phone's device identity...",
-                    "webrtc:remote_auth_ready": "Phone identity verified. Remote command bridge is not enabled yet.",
+                    "webrtc:remote_auth_ready": "Phone identity verified. Establishing the authenticated remote command bridge...",
+                    "webrtc:command_bridge_connecting": "Connecting to the desktop's local authenticated command API...",
+                    "webrtc:command_bridge_connected": "Secure cross-network remote command channel is ready.",
+                    "webrtc:command_bridge_failed": "Remote command bridge failed closed. Check the local mobile API and session status.",
+                    "webrtc:command_bridge_disconnected": "Remote command bridge disconnected.",
+                    "webrtc:command_bridge_closed": "Remote command bridge closed.",
                     "webrtc:remote_auth_rejected": "Phone identity verification failed.",
                     "webrtc:remote_auth_challenge_failed": "Could not create a remote authorization challenge.",
                     "webrtc:remote_auth_delivery_failed": "The phone could not receive the authorization result. The temporary session was revoked.",
@@ -725,6 +730,7 @@ class AgenticVoiceAssistant(ctk.CTk):
                         remote_session_store=remote_session_store,
                         device_registry=mobile_devices,
                         on_status=report_webrtc_status,
+                        enable_command_bridge=True,
                     )
                     peer.start()
                     run_desktop_relay_session(
