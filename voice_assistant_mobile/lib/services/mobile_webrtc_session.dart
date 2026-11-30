@@ -50,6 +50,18 @@ class MobileWebRtcSession {
   String? _remoteAuthSessionId;
   int? _remoteAuthExpiryMs;
 
+  static String encodeRemoteCommand(Map<String, dynamic> request) {
+    final type = request['type'];
+    if (type is! String || !allowedTypes.contains(type)) {
+      throw const MobileRelayException('Remote command type is not supported');
+    }
+    final encoded = jsonEncode({'type': 'remote.command', 'request': request});
+    if (utf8.encode(encoded).length > _maxDataChannelMessageBytes) {
+      throw const MobileRelayException('Remote command exceeds the message size limit');
+    }
+    return encoded;
+  }
+
   static List<Map<String, dynamic>> validateIceServers(
     dynamic value, {
     required String expectedMobileId,
@@ -439,14 +451,7 @@ class MobileWebRtcSession {
         'Authenticated remote command channel is not ready',
       );
     }
-    final type = request['type'];
-    if (type is! String || !allowedTypes.contains(type)) {
-      throw const MobileRelayException('Remote command type is not supported');
-    }
-    final encoded = jsonEncode({'type': 'remote.command', 'request': request});
-    if (utf8.encode(encoded).length > _maxDataChannelMessageBytes) {
-      throw const MobileRelayException('Remote command exceeds the message size limit');
-    }
+    final encoded = encodeRemoteCommand(request);
     await channel.send(RTCDataChannelMessage(encoded));
   }
 
