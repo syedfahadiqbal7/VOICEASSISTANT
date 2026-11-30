@@ -669,6 +669,7 @@ class AgenticVoiceAssistant(ctk.CTk):
                         identity_store=identity_store,
                         stop_event=stop_event,
                         on_status=report_status,
+                        device_registry=mobile_devices,
                         peer_wait_timeout=120,
                     )
                 except Exception as error:
