@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import queue
 import re
 import threading
 import time
@@ -15,6 +16,10 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from mobile_api.signaling import canonical_json
+from mobile_api.relay_signaling import (
+    DesktopRelaySignalingTransport,
+    RelaySignalingTransportError,
+)
 
 _SESSION_ID = re.compile(r"^[0-9a-f]{32}$")
 _CHALLENGE = re.compile(r"^[0-9a-f]{64}$")
@@ -134,6 +139,8 @@ def run_desktop_relay_session(
     stop_event: threading.Event,
     on_status: Callable[[str], None] | None = None,
     on_frame: Callable[[dict[str, Any]], None] | None = None,
+    device_registry=None,
+    outbound_signaling: queue.Queue | None = None,
     peer_wait_timeout: float = 120.0,
 ) -> None:
     """Connect outbound, prove desktop-key possession, and relay bounded frames.
@@ -202,9 +209,28 @@ def run_desktop_relay_session(
 
         deadline = time.monotonic() + remaining
         peer_ready = False
+        signaling_transport = None
+        if (on_frame is not None or outbound_signaling is not None) and device_registry is None:
+            raise RelayClientError("An enrolled mobile-device registry is required for signed signaling")
         while not stop_event.is_set() and time.monotonic() < deadline:
+            if peer_ready and signaling_transport is not None and outbound_signaling is not None:
+                try:
+                    item = outbound_signaling.get_nowait()
+                except queue.Empty:
+                    item = None
+                if item is not None:
+                    if (
+                        not isinstance(item, tuple) or len(item) != 2
+                        or not isinstance(item[0], str) or not isinstance(item[1], dict)
+                    ):
+                        raise RelayClientError("Outbound signaling queue item is malformed")
+                    try:
+                        signaling_transport.send(item[0], item[1])
+                    except RelaySignalingTransportError as error:
+                        raise RelayClientError(str(error)) from error
+            receive_timeout = 0.2 if outbound_signaling is not None else 1.0
             try:
-                raw_frame = socket.recv(timeout=min(1.0, max(0.1, deadline - time.monotonic())))
+                raw_frame = socket.recv(timeout=min(receive_timeout, max(0.1, deadline - time.monotonic())))
             except TimeoutError:
                 continue
             if not isinstance(raw_frame, str) or len(raw_frame.encode("utf-8")) > _MAX_FRAME_BYTES:
@@ -220,10 +246,27 @@ def run_desktop_relay_session(
                     raise RelayClientError("Relay peer-ready frame does not match protocol v1")
                 if not peer_ready:
                     peer_ready = True
+                    signaling_transport = DesktopRelaySignalingTransport(
+                        identity_store=identity_store,
+                        device_registry=device_registry,
+                        desktop_id=grant["desktop_id"],
+                        mobile_id=grant["mobile_id"],
+                        session_id=grant["session_id"],
+                        send_text=socket.send,
+                    ) if device_registry is not None else None
                     status("peer_authenticated")
                 continue
-            if on_frame is not None:
-                on_frame(frame)
+            if peer_ready:
+                if signaling_transport is None:
+                    if on_frame is not None or outbound_signaling is not None:
+                        raise RelayClientError("Signed signaling transport was not initialized")
+                    continue
+                try:
+                    verified = signaling_transport.receive(raw_frame)
+                except RelaySignalingTransportError as error:
+                    raise RelayClientError(str(error)) from error
+                if on_frame is not None:
+                    on_frame(verified)
         if stop_event.is_set():
             status("stopped")
         elif peer_ready:
