@@ -79,10 +79,12 @@ def test_issues_signed_grant_bound_to_both_enrolled_identities():
     assert set(grant) == {
         "protocol_version", "audience", "relay_url", "session_id", "desktop_id", "mobile_id",
         "desktop_public_key", "mobile_public_key", "issued_at_ms", "expires_at_ms",
+        "session_expires_at_ms",
     }
     assert grant["desktop_id"] == identity.identity_id
     assert grant["mobile_id"] == registry.device_id
     assert grant["expires_at_ms"] - grant["issued_at_ms"] == 300_000
+    assert grant["session_expires_at_ms"] - grant["issued_at_ms"] == 4 * 60 * 60 * 1000
 
     signature = base64.urlsafe_b64decode(payload["grant_signature"] + "==")
     identity.key.public_key().verify(signature, canonical_json(grant))
@@ -138,6 +140,21 @@ def test_rejects_device_without_active_ed25519_identity():
             identity_store=FakeIdentityStore(),
             device_registry=LegacyRegistry(),
         )
+
+
+def test_rejects_session_lifetime_not_longer_than_qr_or_over_eight_hours():
+    args = {
+        "device_id": "b" * 32,
+        "relay_url": "wss://relay.example.com",
+        "audience": "voiceassistant-relay",
+        "identity_store": FakeIdentityStore(),
+        "device_registry": FakeRegistry(),
+        "ttl_seconds": 120,
+    }
+    with pytest.raises(RelayGrantError, match="session lifetime"):
+        create_relay_qr_payload(**args, session_ttl_seconds=120)
+    with pytest.raises(RelayGrantError, match="8 hours"):
+        create_relay_qr_payload(**args, session_ttl_seconds=8 * 60 * 60 + 1)
 
 
 def test_rejects_invalid_ttl_and_device_id():
