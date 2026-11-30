@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import queue
+import time
 
 import pytest
 
@@ -13,20 +14,28 @@ from mobile_api.webrtc_peer import (
 )
 
 
-def test_ice_server_validation_requires_ephemeral_turn_credentials():
+def test_ice_server_validation_requires_ephemeral_device_bound_turn_credentials():
+    device_id = "a" * 32
+    username = f"{int(time.time()) + 3600}:{device_id}"
     assert _validate_ice_servers([
         {"urls": ["stun:stun.example.net:3478"]},
         {
             "urls": ["turn:turn.example.net:3478"],
-            "username": "expiry:device",
+            "username": username,
             "credential": "short-lived",
         },
-    ])[1]["username"] == "expiry:device"
+    ], device_id)[1]["username"] == username
 
     with pytest.raises(WebRtcPeerError, match="TURN"):
-        _validate_ice_servers([{"urls": "turn:turn.example.net:3478"}])
+        _validate_ice_servers([{"urls": "turn:turn.example.net:3478"}], device_id)
+    with pytest.raises(WebRtcPeerError, match="ephemeral"):
+        _validate_ice_servers([{
+            "urls": "turn:turn.example.net:3478",
+            "username": "static-user",
+            "credential": "static-password",
+        }], device_id)
     with pytest.raises(WebRtcPeerError, match="scheme"):
-        _validate_ice_servers([{"urls": "https://stun.example.net"}])
+        _validate_ice_servers([{"urls": "https://stun.example.net"}], device_id)
 
 
 def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel():
@@ -37,6 +46,7 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel():
         statuses = []
         desktop = DesktopWebRtcSession(
             outbound_signaling=outbound,
+            mobile_device_id="a" * 32,
             ice_servers=[],
             on_status=statuses.append,
         )
