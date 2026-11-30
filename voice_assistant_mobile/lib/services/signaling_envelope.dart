@@ -262,7 +262,7 @@ class SignalingReplayGuard {
     }
     _highestSequence[senderKey] = sequence;
     final previousExpiry = _senderExpiry[senderKey] ?? 0;
-    _senderExpiry[senderKey] = math.max(previousExpiry, expiresAtMs);
+    _senderExpiry[senderKey] = expiresAtMs > previousExpiry ? expiresAtMs : previousExpiry;
     _sequenceExpiry[sequenceKey] = expiresAtMs;
     _messageExpiry[messageKey] = expiresAtMs;
   }
