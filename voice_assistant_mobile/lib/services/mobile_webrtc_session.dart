@@ -51,6 +51,16 @@ class MobileWebRtcSession {
   int? _remoteAuthExpiryMs;
 
   static String encodeRemoteCommand(Map<String, dynamic> request) {
+    const allowedTypes = {
+      'ping',
+      'get_session_state',
+      'list_schedules',
+      'list_schedule_history',
+      'user_message',
+      'cancel_schedule',
+      'undo_last',
+      'approval_response',
+    };
     final type = request['type'];
     if (type is! String || !allowedTypes.contains(type)) {
       throw const MobileRelayException('Remote command type is not supported');
