@@ -205,7 +205,8 @@ class ReplayGuard:
 
             self._seen[replay_key] = expires_at_ms
             self._message_ids[message_key] = expires_at_ms
-            self._highest[key] = (sequence, expires_at_ms)
+            previous_expiry = highest[1] if highest is not None else 0
+            self._highest[key] = (sequence, max(previous_expiry, expires_at_ms))
 
 
 def verify_signed_envelope(
