@@ -90,6 +90,26 @@ def test_desktop_sends_signed_envelope_with_bound_peer_and_session():
     assert len(envelope["signature"]) == 86
 
 
+def test_desktop_rejects_registry_key_rotation_during_active_session():
+    identity, registry, _sent, transport = _transport()
+    envelope = create_signed_envelope(
+        sender_id=registry.device_id,
+        recipient_id=identity.identity_id,
+        session_id="c" * 32,
+        sequence=1,
+        message_type="sdp.offer",
+        payload={"sdp": "v=0"},
+        sign=registry.sign,
+    )
+    replacement = Ed25519PrivateKey.generate().public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    registry.public_key = _b64(replacement)
+    with pytest.raises(RelaySignalingTransportError, match="changed during"):
+        transport.receive(json.dumps(envelope))
+
+
 def test_desktop_rejects_registry_key_changed_after_grant_creation():
     identity = Identity()
     registry = Registry()
