@@ -94,6 +94,7 @@ class DesktopWebRtcSession:
         device_registry=None,
         on_status: Callable[[str], None] | None = None,
         local_ws_url: str | None = None,
+        enable_command_bridge: bool = False,
     ) -> None:
         if (
             not isinstance(desktop_id, str) or not re.fullmatch(r"[0-9a-f]{32}", desktop_id)
@@ -116,6 +117,7 @@ class DesktopWebRtcSession:
         self._local_ws_url = local_ws_url or os.environ.get(
             "VOICEASSISTANT_MOBILE_LOCAL_WS_URL", "ws://127.0.0.1:8765/ws"
         )
+        self._enable_command_bridge = bool(enable_command_bridge)
         self._command_requests: asyncio.Queue | None = None
         self._bridge_stop: asyncio.Event | None = None
         self._bridge_task: asyncio.Task | None = None
@@ -375,9 +377,15 @@ class DesktopWebRtcSession:
         self._remote_auth_completed = True
         self._remote_auth_ticket = result["access_ticket"]
         self._status("remote_auth_ready")
-        if self._bridge_task is not None:
-            self._bridge_task.cancel()
-        self._bridge_task = asyncio.create_task(self._run_command_bridge(channel))
+        if self._enable_command_bridge:
+            if self._bridge_task is not None:
+                self._bridge_task.cancel()
+            try:
+                self._bridge_task = asyncio.get_running_loop().create_task(
+                    self._run_command_bridge(channel)
+                )
+            except RuntimeError:
+                self._status("command_bridge_not_started")
 
     def _queue_remote_command(self, value: dict[str, Any]) -> None:
         if (
