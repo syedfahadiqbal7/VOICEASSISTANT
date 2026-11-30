@@ -24,6 +24,15 @@ class MobileWebRtcSession {
   final MobileRelayConnection relay;
   final void Function(String status)? onStatus;
 
+  static MobileWebRtcSession? active;
+
+  static Future<void> disconnectActive() async {
+    final current = active;
+    active = null;
+    await current?.close();
+    await MobileRelayConnection.disconnect();
+  }
+
   RTCPeerConnection? _peer;
   RTCDataChannel? _channel;
   StreamSubscription<Map<String, dynamic>>? _relaySubscription;
