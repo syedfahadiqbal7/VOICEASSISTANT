@@ -649,9 +649,25 @@ class AgenticVoiceAssistant(ctk.CTk):
             }
 
             def report_status(value):
+                webrtc_messages = {
+                    "webrtc:creating_offer": "Preparing a secure WebRTC connection...",
+                    "webrtc:offer_sent": "WebRTC offer sent. Waiting for the mobile answer...",
+                    "webrtc:answer_applied": "Mobile answer verified and applied. Checking network connectivity...",
+                    "webrtc:connected": "WebRTC peer connected successfully.",
+                    "webrtc:data_channel_open": "Encrypted diagnostic data channel is open. Remote commands are still disabled.",
+                    "webrtc:ice_servers_not_configured": (
+                        "No STUN/TURN servers are configured. Direct network paths may work, "
+                        "but cross-network NAT traversal is not guaranteed."
+                    ),
+                    "webrtc:failed": "WebRTC negotiation failed.",
+                    "webrtc:closed": "WebRTC connection closed.",
+                }
                 message = status_messages.get(
                     value,
-                    value if value.startswith("error:") else f"Relay status: {value}",
+                    webrtc_messages.get(
+                        value,
+                        value if value.startswith("error:") else f"Relay status: {value}",
+                    ),
                 )
 
                 def apply_status():
@@ -731,9 +747,9 @@ class AgenticVoiceAssistant(ctk.CTk):
             ctk.CTkLabel(
                 window,
                 text=(
-                    "Security boundary: this relay authenticates the two devices and forwards signaling only. "
-                    "Remote commands, audio/video and screen control remain disabled until WebRTC and the "
-                    "existing authorization channel are integrated."
+                    "Security boundary: signed signaling now establishes a WebRTC connection with an "
+                    "encrypted diagnostic-only DataChannel. Remote commands, audio/video and screen control "
+                    "remain disabled until the existing authorization and approval channel is integrated."
                 ),
                 wraplength=490,
                 justify="center",
