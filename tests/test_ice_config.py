@@ -24,7 +24,7 @@ def test_builds_stun_and_short_lived_per_device_turn_credentials():
     assert config[0] == {"urls": ["stun:stun.example.net:3478"]}
     turn = config[1]
     assert turn["urls"] == ["turn:turn.example.net:3478", "turns:turn.example.net:5349"]
-    assert turn["username"] == f"{1_800_000_600}:{DEVICE}"
+    assert turn["username"] == f"{1_800_000_000 + 4 * 60 * 60 + 300}:{DEVICE}"
     expected = base64.b64encode(
         hmac.new(secret.encode(), turn["username"].encode(), hashlib.sha1).digest()
     ).decode()
@@ -56,6 +56,19 @@ def test_stun_only_does_not_require_turn_secret():
 def test_rejects_unsafe_or_incomplete_ice_configuration(env):
     with pytest.raises(IceConfigurationError):
         build_ice_server_config(DEVICE, environ=env)
+
+
+def test_turn_credentials_cover_the_configured_active_session():
+    config = build_ice_server_config(
+        DEVICE,
+        environ={
+            "VOICEASSISTANT_TURN_URLS": "turn:turn.example.net:3478",
+            "VOICEASSISTANT_TURN_SHARED_SECRET": "s" * 48,
+        },
+        now_seconds=1000,
+        session_ttl_seconds=7200,
+    )
+    assert config[0]["username"] == f"{1000 + 7200 + 300}:{DEVICE}"
 
 
 def test_rejects_invalid_mobile_id_and_short_shared_secret():
