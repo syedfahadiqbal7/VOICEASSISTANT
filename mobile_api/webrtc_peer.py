@@ -1,0 +1,255 @@
+"""Desktop WebRTC peer lifecycle for authenticated cross-network sessions.
+
+Only a diagnostic data channel is opened in this milestone. No desktop
+commands, shell operations, screen capture, audio or video are accepted.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import queue
+import threading
+from typing import Any, Callable
+
+_DATA_CHANNEL_LABEL = "voiceassistant.transport.v1"
+_MAX_SDP_BYTES = 16 * 1024
+_MAX_CHANNEL_MESSAGE_BYTES = 4096
+
+
+class WebRtcPeerError(RuntimeError):
+    """The desktop WebRTC peer could not be safely created or negotiated."""
+
+
+def _validate_ice_servers(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list) or len(value) > 8:
+        raise WebRtcPeerError("ICE server configuration is invalid")
+    result: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict) or set(item) - {"urls", "username", "credential"}:
+            raise WebRtcPeerError("ICE server entry contains unsupported fields")
+        urls = item.get("urls")
+        if isinstance(urls, str):
+            urls = [urls]
+        if (
+            not isinstance(urls, list) or not 1 <= len(urls) <= 8
+            or any(not isinstance(url, str) or len(url) > 512 for url in urls)
+        ):
+            raise WebRtcPeerError("ICE server URLs are invalid")
+        for url in urls:
+            scheme = url.split(":", 1)[0].lower() if ":" in url else ""
+            if scheme not in {"stun", "stuns", "turn", "turns"}:
+                raise WebRtcPeerError("ICE server URL scheme is not allowed")
+        normalized = {"urls": urls}
+        if any(url.lower().startswith(("turn:", "turns:")) for url in urls):
+            username, credential = item.get("username"), item.get("credential")
+            if (
+                not isinstance(username, str) or not username or len(username) > 256
+                or not isinstance(credential, str) or not credential or len(credential) > 512
+            ):
+                raise WebRtcPeerError("TURN server requires bounded ephemeral credentials")
+            normalized.update({"username": username, "credential": credential})
+        elif "username" in item or "credential" in item:
+            raise WebRtcPeerError("STUN entries must not contain credentials")
+        result.append(normalized)
+    return result
+
+
+class DesktopWebRtcSession:
+    """Thread-hosted aiortc peer with a bounded relay signaling queue.
+
+    handle_signaling() accepts only already-verified envelope objects from
+    DesktopRelaySignalingTransport. The data channel is diagnostic-only.
+    """
+
+    def __init__(
+        self,
+        *,
+        outbound_signaling: queue.Queue,
+        ice_servers: list[dict[str, Any]] | None = None,
+        on_status: Callable[[str], None] | None = None,
+    ) -> None:
+        self._outbound = outbound_signaling
+        self._ice_servers = _validate_ice_servers(ice_servers or [])
+        self._on_status = on_status
+        self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._incoming: asyncio.Queue | None = None
+        self._stop = threading.Event()
+        self._ready = threading.Event()
+        self._startup_error: BaseException | None = None
+        self._pc = None
+        self._channel = None
+
+    def _status(self, value: str) -> None:
+        if self._on_status is not None:
+            try:
+                self._on_status(value)
+            except Exception:
+                pass
+
+    def start(self, timeout: float = 20.0) -> None:
+        if self._thread is not None:
+            raise WebRtcPeerError("WebRTC session has already been started")
+        self._thread = threading.Thread(
+            target=self._thread_main,
+            name="VoiceAssistantWebRtcPeer",
+            daemon=True,
+        )
+        self._thread.start()
+        if not self._ready.wait(timeout=max(1.0, min(timeout, 60.0))):
+            self.close()
+            raise WebRtcPeerError("WebRTC peer initialization timed out")
+        if self._startup_error is not None:
+            raise WebRtcPeerError(str(self._startup_error)) from self._startup_error
+
+    def handle_signaling(self, envelope: dict[str, Any]) -> None:
+        if self._stop.is_set() or self._loop is None or self._incoming is None:
+            raise WebRtcPeerError("WebRTC peer is not accepting signaling")
+        if not isinstance(envelope, dict) or envelope.get("message_type") not in {
+            "sdp.answer", "ice.complete",
+        }:
+            raise WebRtcPeerError("Unsupported or unverified WebRTC signaling message")
+        self._loop.call_soon_threadsafe(self._incoming.put_nowait, envelope)
+
+    def _thread_main(self) -> None:
+        loop = asyncio.new_event_loop()
+        self._loop = loop
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(self._run())
+        except BaseException as error:
+            self._startup_error = error
+            self._ready.set()
+            self._status("failed")
+        finally:
+            try:
+                pending = asyncio.all_tasks(loop)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+                loop.close()
+            except Exception:
+                pass
+            self._loop = None
+
+    def _queue_signaling(self, message_type: str, payload: dict[str, Any]) -> None:
+        try:
+            self._outbound.put_nowait((message_type, payload))
+        except queue.Full as error:
+            raise WebRtcPeerError("Relay signaling queue is full") from error
+
+    async def _run(self) -> None:
+        try:
+            from aiortc import (
+                RTCConfiguration,
+                RTCIceServer,
+                RTCPeerConnection,
+                RTCSessionDescription,
+            )
+        except ImportError as error:
+            raise WebRtcPeerError("Install the aiortc WebRTC runtime before starting a relay peer") from error
+
+        servers = [
+            RTCIceServer(
+                urls=item["urls"],
+                username=item.get("username"),
+                credential=item.get("credential"),
+            )
+            for item in self._ice_servers
+        ]
+        self._incoming = asyncio.Queue(maxsize=64)
+        pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=servers))
+        self._pc = pc
+        channel = pc.createDataChannel(_DATA_CHANNEL_LABEL, ordered=True)
+        self._channel = channel
+
+        @pc.on("connectionstatechange")
+        async def on_connection_state_change():
+            self._status("connected" if pc.connectionState == "connected" else pc.connectionState)
+
+        @pc.on("iceconnectionstatechange")
+        async def on_ice_state_change():
+            self._status("ice_" + pc.iceConnectionState)
+
+        @channel.on("open")
+        def on_channel_open():
+            self._status("data_channel_open")
+
+        @channel.on("close")
+        def on_channel_close():
+            self._status("data_channel_closed")
+
+        @channel.on("message")
+        def on_channel_message(message):
+            if not isinstance(message, str) or len(message.encode("utf-8")) > _MAX_CHANNEL_MESSAGE_BYTES:
+                self._status("data_channel_invalid_message")
+                return
+            try:
+                value = json.loads(message)
+            except (ValueError, TypeError):
+                self._status("data_channel_invalid_message")
+                return
+            if not isinstance(value, dict) or set(value) != {"type", "nonce"}:
+                self._status("data_channel_message_rejected")
+                return
+            if value["type"] == "transport.ping" and isinstance(value["nonce"], str) and len(value["nonce"]) <= 128:
+                channel.send(json.dumps({"type": "transport.pong", "nonce": value["nonce"]}, separators=(",", ":")))
+            elif value["type"] == "transport.pong":
+                self._status("transport_ping_received")
+            else:
+                # In particular, no remote-control command type is recognized.
+                self._status("data_channel_message_rejected")
+
+        self._status("creating_offer")
+        offer = await pc.createOffer()
+        await pc.setLocalDescription(offer)
+        local = pc.localDescription
+        if local is None or not isinstance(local.sdp, str) or len(local.sdp.encode("utf-8")) > _MAX_SDP_BYTES:
+            raise WebRtcPeerError("Generated WebRTC offer exceeds the signaling size limit")
+        self._queue_signaling("sdp.offer", {
+            "type": local.type,
+            "sdp": local.sdp,
+            "ice_servers": self._ice_servers,
+        })
+        self._ready.set()
+        self._status("offer_sent")
+        if not self._ice_servers:
+            self._status("ice_servers_not_configured")
+
+        try:
+            while not self._stop.is_set():
+                try:
+                    envelope = await asyncio.wait_for(self._incoming.get(), timeout=0.25)
+                except asyncio.TimeoutError:
+                    continue
+                message_type = envelope.get("message_type")
+                if message_type == "ice.complete":
+                    continue
+                payload = envelope.get("payload")
+                if (
+                    message_type != "sdp.answer"
+                    or not isinstance(payload, dict)
+                    or set(payload) != {"type", "sdp"}
+                    or payload.get("type") != "answer"
+                    or not isinstance(payload.get("sdp"), str)
+                    or len(payload["sdp"].encode("utf-8")) > _MAX_SDP_BYTES
+                ):
+                    raise WebRtcPeerError("Mobile SDP answer is malformed or exceeds its limit")
+                if pc.remoteDescription is not None:
+                    raise WebRtcPeerError("A second SDP answer was received for this session")
+                await pc.setRemoteDescription(
+                    RTCSessionDescription(sdp=payload["sdp"], type="answer")
+                )
+                self._status("answer_applied")
+        finally:
+            await pc.close()
+            self._pc = None
+            self._channel = None
+            self._status("closed")
+
+    def close(self, timeout: float = 10.0) -> None:
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=max(0.1, min(timeout, 30.0)))
