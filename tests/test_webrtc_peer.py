@@ -304,6 +304,10 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
                 ) from error
             assert mobile_channel is not None
             await asyncio.wait_for(auth_ready.wait(), timeout=10)
+            for _ in range(20):
+                if "remote_auth_ready" in statuses:
+                    break
+                await asyncio.sleep(0.05)
             assert "remote_auth_ready" in statuses
             challenge = desktop._remote_auth_challenge
             assert challenge is not None
