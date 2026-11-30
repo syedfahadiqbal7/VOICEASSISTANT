@@ -118,6 +118,90 @@ class SignalingEnvelopeService {
     return signed;
   }
 
+  /// Verify a peer envelope against the already-pinned peer key.
+  /// The caller must resolve [publicKey] from its enrolled identity store.
+  Future<Map<String, dynamic>> verify({
+    required Map<String, dynamic> envelope,
+    required String publicKey,
+    required String expectedSenderId,
+    required String expectedRecipientId,
+    required String expectedSessionId,
+    required SignalingReplayGuard replayGuard,
+    int? nowMs,
+  }) async {
+    const fields = {
+      'protocol_version', 'sender_id', 'recipient_id', 'session_id',
+      'message_id', 'sequence', 'issued_at_ms', 'expires_at_ms',
+      'message_type', 'payload', 'signature',
+    };
+    if (envelope.keys.toSet().difference(fields).isNotEmpty ||
+        envelope.keys.toSet().length != fields.length ||
+        envelope['protocol_version'] != signalingProtocolVersion ||
+        envelope['sender_id'] != expectedSenderId ||
+        envelope['recipient_id'] != expectedRecipientId ||
+        envelope['session_id'] != expectedSessionId ||
+        !_isId(expectedSenderId) || !_isId(expectedRecipientId) ||
+        !_isId(expectedSessionId) ||
+        envelope['message_id'] is! String ||
+        !RegExp(r'^[0-9a-f]{32}$').hasMatch(envelope['message_id'] as String) ||
+        envelope['sequence'] is! int ||
+        (envelope['sequence'] as int) < 1 ||
+        (envelope['sequence'] as int) > _maxSafeInteger ||
+        envelope['issued_at_ms'] is! int ||
+        envelope['expires_at_ms'] is! int ||
+        envelope['message_type'] is! String ||
+        !RegExp(r'^[a-z][a-z0-9_.-]{0,63}$').hasMatch(envelope['message_type'] as String) ||
+        envelope['payload'] is! Map<String, dynamic> ||
+        envelope['signature'] is! String) {
+      throw const SignalingEnvelopeException('Signaling envelope fields are invalid');
+    }
+
+    final now = nowMs ?? DateTime.now().toUtc().millisecondsSinceEpoch;
+    final issued = envelope['issued_at_ms'] as int;
+    final expires = envelope['expires_at_ms'] as int;
+    if (now < 0 || now > _maxSafeInteger || issued < 0 || issued > _maxSafeInteger ||
+        expires < 0 || expires > _maxSafeInteger || issued > now + 10000 ||
+        expires <= now || expires <= issued ||
+        expires - issued > _maxSignalingTtlMs ||
+        issued < now - _maxSignalingTtlMs - 10000) {
+      throw const SignalingEnvelopeException('Signaling envelope is expired or has an invalid lifetime');
+    }
+
+    final encodedSignature = envelope['signature'] as String;
+    if (!RegExp(r'^[A-Za-z0-9_-]{86}$').hasMatch(encodedSignature)) {
+      throw const SignalingEnvelopeException('Signaling signature is malformed');
+    }
+    List<int> signature;
+    try {
+      signature = base64Url.decode(encodedSignature + '==');
+      if (signature.length != 64 ||
+          base64Url.encode(signature).replaceAll('=', '') != encodedSignature) {
+        throw const FormatException();
+      }
+    } catch (_) {
+      throw const SignalingEnvelopeException('Signaling signature is not canonical Ed25519 base64url');
+    }
+
+    // Bound the complete wire envelope, including its signature field.
+    canonicalSignalingBytes(envelope);
+    final unsigned = Map<String, dynamic>.from(envelope)..remove('signature');
+    if (!await MobileIdentityService.verify(
+      publicKey: publicKey,
+      message: canonicalSignalingBytes(unsigned),
+      signature: signature,
+    )) {
+      throw const SignalingEnvelopeException('Signaling envelope signature verification failed');
+    }
+    replayGuard.accept(
+      sessionId: expectedSessionId,
+      senderId: expectedSenderId,
+      sequence: envelope['sequence'] as int,
+      messageId: envelope['message_id'] as String,
+      expiresAtMs: expires,
+      nowMs: now,
+    );
+    return unsigned;
+  }
   static bool _isId(String value) => RegExp(r'^[0-9a-f]{32}$').hasMatch(value);
 
   static String _newMessageId() {
@@ -130,4 +214,56 @@ class SignalingEnvelopeService {
 
   static final math.Random _random = math.Random.secure();
   static int _secureRandomByte() => _random.nextInt(256);
+}
+
+
+/// Bounded in-memory replay protection. Use one guard per live session.
+class SignalingReplayGuard {
+  SignalingReplayGuard({this.maxEntries = 20000}) {
+    if (maxEntries < 1 || maxEntries > 20000) {
+      throw ArgumentError.value(maxEntries, 'maxEntries', 'Must be between 1 and 20000');
+    }
+  }
+
+  final int maxEntries;
+  final Map<String, int> _highestSequence = {};
+  final Map<String, int> _sequenceExpiry = {};
+  final Map<String, int> _messageExpiry = {};
+  final Map<String, int> _senderExpiry = {};
+
+  void accept({
+    required String sessionId,
+    required String senderId,
+    required int sequence,
+    required String messageId,
+    required int expiresAtMs,
+    required int nowMs,
+  }) {
+    _sequenceExpiry.removeWhere((key, expiry) => expiry <= nowMs);
+    _messageExpiry.removeWhere((key, expiry) => expiry <= nowMs);
+    _senderExpiry.removeWhere((key, expiry) {
+      if (expiry > nowMs) return false;
+      _highestSequence.remove(key);
+      return true;
+    });
+    final senderKey = sessionId + ':' + senderId;
+    final sequenceKey = senderKey + ':' + sequence.toString();
+    final messageKey = senderKey + ':' + messageId;
+    final highest = _highestSequence[senderKey];
+    if ((highest != null && sequence <= highest) ||
+        _sequenceExpiry.containsKey(sequenceKey) ||
+        _messageExpiry.containsKey(messageKey)) {
+      throw const SignalingEnvelopeException('Replayed or out-of-order signaling sequence');
+    }
+    if (_sequenceExpiry.length >= maxEntries ||
+        _messageExpiry.length >= maxEntries ||
+        (highest == null && _highestSequence.length >= maxEntries)) {
+      throw const SignalingEnvelopeException('Signaling replay-protection capacity reached');
+    }
+    _highestSequence[senderKey] = sequence;
+    final previousExpiry = _senderExpiry[senderKey] ?? 0;
+    _senderExpiry[senderKey] = expiresAtMs > previousExpiry ? expiresAtMs : previousExpiry;
+    _sequenceExpiry[sequenceKey] = expiresAtMs;
+    _messageExpiry[messageKey] = expiresAtMs;
+  }
 }
