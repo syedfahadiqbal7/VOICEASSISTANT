@@ -1,7 +1,8 @@
 """Desktop WebRTC peer lifecycle for authenticated cross-network sessions.
 
-Only a diagnostic data channel is opened in this milestone. No desktop
-commands, shell operations, screen capture, audio or video are accepted.
+The DataChannel supports diagnostic ping/pong and a one-time enrolled-device
+challenge proof. It does not carry desktop commands, shell operations, screen
+capture, audio or video.
 """
 from __future__ import annotations
 
