@@ -173,8 +173,8 @@ class MobileWebRtcSession {
 
     final payload = envelope['payload'];
     if (payload is! Map<String, dynamic> ||
-        payload.keys.toSet().difference({'type', 'sdp', 'ice_servers'}).isNotEmpty ||
-        payload.length != 3 ||
+        payload.keys.toSet().difference({'type', 'sdp'}).isNotEmpty ||
+        payload.length != 2 ||
         payload['type'] != 'offer' ||
         payload['sdp'] is! String ||
         utf8.encode(payload['sdp'] as String).length > _maxSdpBytes) {
@@ -184,7 +184,7 @@ class MobileWebRtcSession {
     }
 
     final iceServers = validateIceServers(
-      payload['ice_servers'],
+      relay.iceServers,
       expectedMobileId: relay.mobileId,
     );
     _offerHandled = true;
