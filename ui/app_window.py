@@ -661,6 +661,7 @@ class AgenticVoiceAssistant(ctk.CTk):
                         "but cross-network NAT traversal is not guaranteed."
                     ),
                     "webrtc:failed": "WebRTC negotiation failed.",
+                    "webrtc:ice_failed": "ICE connectivity failed. Check STUN/TURN settings and network firewall rules.",
                     "webrtc:closed": "WebRTC connection closed.",
                 }
                 message = status_messages.get(
@@ -692,13 +693,18 @@ class AgenticVoiceAssistant(ctk.CTk):
                         selected["device_id"],
                         session_ttl_seconds=session_ttl_seconds,
                     )
+                    def report_webrtc_status(value):
+                        report_status("webrtc:" + value)
+                        if value in {"failed", "ice_failed", "close_timeout"}:
+                            stop_event.set()
+
                     peer = DesktopWebRtcSession(
                         outbound_signaling=outbound_signaling,
                         desktop_id=payload["grant"]["desktop_id"],
                         mobile_device_id=selected["device_id"],
                         session_id=payload["grant"]["session_id"],
                         ice_servers=ice_servers,
-                        on_status=lambda value: report_status("webrtc:" + value),
+                        on_status=report_webrtc_status,
                     )
                     peer.start()
                     run_desktop_relay_session(
