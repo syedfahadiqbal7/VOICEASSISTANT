@@ -419,11 +419,18 @@ class DesktopWebRtcSession:
                 device_id=self._mobile_device_id,
                 access_ticket=ticket,
             )
+            def send_response(response: dict[str, Any]) -> None:
+                frame = json.dumps({
+                    "type": "remote.response", "response": response,
+                }, separators=(",", ":"), ensure_ascii=False)
+                if len(frame.encode("utf-8")) > _MAX_CHANNEL_MESSAGE_BYTES:
+                    self._status("remote_response_rejected")
+                    return
+                channel.send(frame)
+
             await adapter.run(
                 requests=requests,
-                send_response=lambda response: channel.send(json.dumps({
-                    "type": "remote.response", "response": response,
-                }, separators=(",", ":"), ensure_ascii=False)),
+                send_response=send_response,
                 stop_event=stop_event,
                 on_status=self._status,
             )
