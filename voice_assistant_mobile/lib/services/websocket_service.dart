@@ -688,6 +688,11 @@ class WebSocketService extends ChangeNotifier {
     String remoteSessionTicket = "",
     int remoteSessionExpiresAtMs = 0,
   }) {
+    final remoteSession = _webrtcSession;
+    _webrtcSession = null;
+    unawaited(_webrtcResponseSub?.cancel());
+    _webrtcResponseSub = null;
+    if (remoteSession != null) unawaited(MobileWebRtcSession.disconnectActive());
     _manualDisconnect = false;
     _lastHost = host.trim();
     _lastToken = token.trim();
