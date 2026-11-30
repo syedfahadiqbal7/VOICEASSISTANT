@@ -218,7 +218,7 @@ def run_desktop_relay_session(
         signaling_transport = None
         if (on_frame is not None or outbound_signaling is not None) and device_registry is None:
             raise RelayClientError("An enrolled mobile-device registry is required for signed signaling")
-        while not stop_event.is_set() and time.monotonic() < deadline:
+        while not stop_event.is_set() and (peer_ready or time.monotonic() < deadline):
             if peer_ready and signaling_transport is not None and outbound_signaling is not None:
                 try:
                     item = outbound_signaling.get_nowait()
@@ -235,8 +235,10 @@ def run_desktop_relay_session(
                     except RelaySignalingTransportError as error:
                         raise RelayClientError(str(error)) from error
             receive_timeout = 0.2 if outbound_signaling is not None else 1.0
+            if not peer_ready:
+                receive_timeout = min(receive_timeout, max(0.1, deadline - time.monotonic()))
             try:
-                raw_frame = socket.recv(timeout=min(receive_timeout, max(0.1, deadline - time.monotonic())))
+                raw_frame = socket.recv(timeout=receive_timeout)
             except TimeoutError:
                 continue
             if not isinstance(raw_frame, str) or len(raw_frame.encode("utf-8")) > _MAX_FRAME_BYTES:
