@@ -28,6 +28,8 @@ Map<String, dynamic> _payload({
       'session_expires_at_ms': now + 4 * 60 * 60 * 1000,
     },
     'grant_signature': 'S' * 86,
+    'ice_servers': <Map<String, dynamic>>[],
+    'ice_config_signature': 'I' * 86,
     'desktop_identity': {
       'identity_id': 'b' * 32,
       'algorithm': 'Ed25519',
@@ -75,6 +77,19 @@ void main() {
       payload['relay_url'] = 'wss://attacker.example.com';
       expect(
         () => MobileRelayConnection.parsePayload(jsonEncode(payload)),
+        throwsA(isA<MobileRelayException>()),
+      );
+    });
+
+    test('rejects malformed signed ICE configuration metadata', () {
+      final payload = _payload()..['ice_config_signature'] = 'invalid';
+      expect(
+        () => MobileRelayConnection.parsePayload(jsonEncode(payload)),
+        throwsA(isA<MobileRelayException>()),
+      );
+      final missingConfig = _payload()..remove('ice_servers');
+      expect(
+        () => MobileRelayConnection.parsePayload(jsonEncode(missingConfig)),
         throwsA(isA<MobileRelayException>()),
       );
     });
