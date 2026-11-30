@@ -36,8 +36,9 @@ class DesktopRelaySignalingTransport:
 
     def __init__(
         self, *, identity_store: Any, device_registry: Any,
-        desktop_id: str, mobile_id: str, session_id: str,
-        send_text: Callable[[str], None], replay_guard: ReplayGuard | None = None,
+        desktop_id: str, mobile_id: str, expected_mobile_public_key: str,
+        session_id: str, send_text: Callable[[str], None],
+        replay_guard: ReplayGuard | None = None,
     ) -> None:
         self._identity = identity_store
         self._registry = device_registry
@@ -56,8 +57,15 @@ class DesktopRelaySignalingTransport:
         ):
             raise RelaySignalingTransportError("Desktop identity is not initialized for this relay session")
         enrolled = device_registry.get_device_identity(mobile_id)
-        if not isinstance(enrolled, dict) or enrolled.get("device_id") != mobile_id:
-            raise RelaySignalingTransportError("Mobile device is not actively enrolled")
+        if (
+            not isinstance(enrolled, dict)
+            or enrolled.get("device_id") != mobile_id
+            or enrolled.get("algorithm") != "Ed25519"
+            or enrolled.get("public_key") != expected_mobile_public_key
+        ):
+            raise RelaySignalingTransportError(
+                "Mobile device is not actively enrolled with the key bound by this grant"
+            )
 
     def send(self, message_type: str, payload: dict[str, Any], *, ttl_ms: int = 30_000) -> dict[str, Any]:
         if message_type not in _ALLOWED_MESSAGE_TYPES:
