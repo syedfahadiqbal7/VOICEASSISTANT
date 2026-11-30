@@ -645,6 +645,7 @@ class AgenticVoiceAssistant(ctk.CTk):
                 ),
                 "stopped": "Relay session stopped.",
                 "grant_expired": "Relay grant expired. Create a fresh QR to reconnect.",
+                "session_expired": "The active cross-network session reached its configured expiry.",
                 "peer_timeout": "The phone did not authenticate before the relay wait timeout.",
             }
 
