@@ -86,7 +86,7 @@ void main() {
     test('rejects unbounded or malformed ICE server lists', () {
       expect(
         () => MobileWebRtcSession.validateIceServers(
-          List.filled(9, {'urls': 'stun:stun.example.net'}),
+          core.List.filled(9, {'urls': 'stun:stun.example.net'}),
           expectedMobileId: mobileId,
         ),
         throwsA(isA<MobileRelayException>()),
