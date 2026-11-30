@@ -333,15 +333,22 @@ class DesktopWebRtcSession:
             )
         except Exception:
             self._status("remote_auth_rejected")
+            store.revoke_session(challenge["session_id"])
+            self._remote_auth_challenge = None
+            return
+        try:
+            channel.send(json.dumps({
+                "type": "remote.auth.ready",
+                "session_id": result["session_id"],
+                "expires_at_ms": result["expires_at_ms"],
+            }, separators=(",", ":")))
+        except Exception:
+            store.revoke_session(result["session_id"])
+            self._status("remote_auth_delivery_failed")
             self._remote_auth_challenge = None
             return
         self._remote_auth_completed = True
         self._remote_auth_ticket = result["access_ticket"]
-        channel.send(json.dumps({
-            "type": "remote.auth.ready",
-            "session_id": result["session_id"],
-            "expires_at_ms": result["expires_at_ms"],
-        }, separators=(",", ":")))
         self._status("remote_auth_ready")
 
     def close(self, timeout: float = 10.0) -> None:
