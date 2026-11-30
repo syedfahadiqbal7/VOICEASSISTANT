@@ -441,16 +441,6 @@ class MobileWebRtcSession {
 
   Future<void> sendRemoteCommand(Map<String, dynamic> request) async {
     final channel = _channel;
-    const allowedTypes = {
-      'ping',
-      'get_session_state',
-      'list_schedules',
-      'list_schedule_history',
-      'user_message',
-      'cancel_schedule',
-      'undo_last',
-      'approval_response',
-    };
     if (_closed ||
         !_remoteAuthReady ||
         _remoteAuthExpiryMs == null ||
