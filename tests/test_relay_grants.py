@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import time
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -171,7 +172,7 @@ def test_rejects_session_lifetime_not_longer_than_qr_or_over_eight_hours():
 def test_signs_device_bound_ephemeral_ice_configuration():
     identity = FakeIdentityStore()
     registry = FakeRegistry()
-    now_seconds = 1_800_000_000
+    now_seconds = int(time.time())
     secret = "t" * 48
     username = f"{now_seconds + 4 * 60 * 60 + 300}:{registry.device_id}"
     credential = base64.b64encode(
