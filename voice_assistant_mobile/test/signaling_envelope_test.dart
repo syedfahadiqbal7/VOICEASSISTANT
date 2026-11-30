@@ -110,6 +110,58 @@ void main() {
       ),
       isTrue,
     );
+
+    final replayGuard = SignalingReplayGuard();
+    final verified = await service.verify(
+      envelope: envelope,
+      publicKey: _b64(publicBytes),
+      expectedSenderId: 'a' * 32,
+      expectedRecipientId: 'b' * 32,
+      expectedSessionId: 'c' * 32,
+      replayGuard: replayGuard,
+      nowMs: 1700000000000,
+    );
+    expect(verified['message_type'], 'sdp.offer');
+    expect(
+      service.verify(
+        envelope: envelope,
+        publicKey: _b64(publicBytes),
+        expectedSenderId: 'a' * 32,
+        expectedRecipientId: 'b' * 32,
+        expectedSessionId: 'c' * 32,
+        replayGuard: replayGuard,
+        nowMs: 1700000000000,
+      ),
+      throwsA(isA<SignalingEnvelopeException>()),
+    );
+
+    final tampered = Map<String, dynamic>.from(envelope);
+    tampered['payload'] = {'sdp': 'attacker-controlled'};
+    expect(
+      service.verify(
+        envelope: tampered,
+        publicKey: _b64(publicBytes),
+        expectedSenderId: 'a' * 32,
+        expectedRecipientId: 'b' * 32,
+        expectedSessionId: 'c' * 32,
+        replayGuard: SignalingReplayGuard(),
+        nowMs: 1700000000000,
+      ),
+      throwsA(isA<SignalingEnvelopeException>()),
+    );
+
+    expect(
+      service.verify(
+        envelope: envelope,
+        publicKey: _b64(publicBytes),
+        expectedSenderId: 'a' * 32,
+        expectedRecipientId: 'd' * 32,
+        expectedSessionId: 'c' * 32,
+        replayGuard: SignalingReplayGuard(),
+        nowMs: 1700000000000,
+      ),
+      throwsA(isA<SignalingEnvelopeException>()),
+    );
   });
 
 }
