@@ -575,6 +575,11 @@ class AgenticVoiceAssistant(ctk.CTk):
                         return
                     identity_store.bootstrap(confirmed=True)
 
+                session_ttl_seconds = 4 * 60 * 60
+                ice_servers = build_ice_server_config(
+                    selected["device_id"],
+                    session_ttl_seconds=session_ttl_seconds,
+                )
                 payload = create_relay_qr_payload(
                     device_id=selected["device_id"],
                     relay_url=relay_url,
@@ -582,6 +587,8 @@ class AgenticVoiceAssistant(ctk.CTk):
                     identity_store=identity_store,
                     device_registry=mobile_devices,
                     ttl_seconds=120,
+                    session_ttl_seconds=session_ttl_seconds,
+                    ice_servers=ice_servers,
                 )
                 bitmap = qrcode.make(json.dumps(payload, separators=(",", ":"))).get_image()
             except Exception as error:
@@ -685,14 +692,7 @@ class AgenticVoiceAssistant(ctk.CTk):
                 peer = None
                 try:
                     outbound_signaling = queue.Queue(maxsize=64)
-                    session_ttl_seconds = (
-                        payload["grant"]["session_expires_at_ms"]
-                        - payload["grant"]["issued_at_ms"]
-                    ) // 1000
-                    ice_servers = build_ice_server_config(
-                        selected["device_id"],
-                        session_ttl_seconds=session_ttl_seconds,
-                    )
+                    ice_servers = payload["ice_servers"]
                     def report_webrtc_status(value):
                         report_status("webrtc:" + value)
                         if value in {"failed", "ice_failed", "close_timeout"}:
