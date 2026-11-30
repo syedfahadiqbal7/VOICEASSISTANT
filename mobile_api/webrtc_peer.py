@@ -315,8 +315,8 @@ class DesktopWebRtcSession:
         if challenge is None or store is None or self._remote_auth_completed:
             self._status("remote_auth_rejected")
             return
-        required = {"type", "session_id", "device_id", "challenge", "issued_at_ms", "signature"}
-        if (set(value) != required or value.get("session_id") != challenge.get("session_id")
+        required = {"type", "protocol_version", "session_id", "device_id", "challenge", "issued_at_ms", "signature"}
+        if (set(value) != required or type(value.get("protocol_version")) is not int or value.get("protocol_version") != 1\n                or value.get("session_id") != challenge.get("session_id")
                 or value.get("device_id") != self._mobile_device_id
                 or value.get("challenge") != challenge.get("challenge")
                 or type(value.get("issued_at_ms")) is not int
