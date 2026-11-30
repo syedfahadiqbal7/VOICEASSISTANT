@@ -683,7 +683,14 @@ class AgenticVoiceAssistant(ctk.CTk):
                 peer = None
                 try:
                     outbound_signaling = queue.Queue(maxsize=64)
-                    ice_servers = build_ice_server_config(selected["device_id"])
+                    session_ttl_seconds = (
+                        payload["grant"]["session_expires_at_ms"]
+                        - payload["grant"]["issued_at_ms"]
+                    ) // 1000
+                    ice_servers = build_ice_server_config(
+                        selected["device_id"],
+                        session_ttl_seconds=session_ttl_seconds,
+                    )
                     peer = DesktopWebRtcSession(
                         outbound_signaling=outbound_signaling,
                         ice_servers=ice_servers,
