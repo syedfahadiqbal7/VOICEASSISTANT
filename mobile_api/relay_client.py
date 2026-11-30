@@ -214,11 +214,16 @@ def run_desktop_relay_session(
         status("authenticated_waiting_for_mobile")
 
         deadline = time.monotonic() + remaining
+        session_remaining = max(
+            0.0,
+            (grant["session_expires_at_ms"] - int(time.time() * 1000)) / 1000,
+        )
+        session_deadline = time.monotonic() + session_remaining
         peer_ready = False
         signaling_transport = None
         if (on_frame is not None or outbound_signaling is not None) and device_registry is None:
             raise RelayClientError("An enrolled mobile-device registry is required for signed signaling")
-        while not stop_event.is_set() and (peer_ready or time.monotonic() < deadline):
+        while not stop_event.is_set() and ((peer_ready and time.monotonic() < session_deadline) or (not peer_ready and time.monotonic() < deadline)):
             if peer_ready and signaling_transport is not None and outbound_signaling is not None:
                 try:
                     item = outbound_signaling.get_nowait()
@@ -235,8 +240,11 @@ def run_desktop_relay_session(
                     except RelaySignalingTransportError as error:
                         raise RelayClientError(str(error)) from error
             receive_timeout = 0.2 if outbound_signaling is not None else 1.0
-            if not peer_ready:
-                receive_timeout = min(receive_timeout, max(0.1, deadline - time.monotonic()))
+            active_deadline = session_deadline if peer_ready else deadline
+            receive_timeout = min(
+                receive_timeout,
+                max(0.1, active_deadline - time.monotonic()),
+            )
             try:
                 raw_frame = socket.recv(timeout=receive_timeout)
             except TimeoutError:
@@ -279,6 +287,6 @@ def run_desktop_relay_session(
         if stop_event.is_set():
             status("stopped")
         elif peer_ready:
-            status("grant_expired")
+            status("session_expired")
         else:
             status("peer_timeout")
