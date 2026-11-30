@@ -229,8 +229,10 @@ def run_desktop_relay_session(
                     except RelaySignalingTransportError as error:
                         raise RelayClientError(str(error)) from error
             receive_timeout = 0.2 if outbound_signaling is not None else 1.0
+            if not peer_ready:
+                receive_timeout = min(receive_timeout, max(0.1, deadline - time.monotonic()))
             try:
-                raw_frame = socket.recv(timeout=min(receive_timeout, max(0.1, deadline - time.monotonic())))
+                raw_frame = socket.recv(timeout=receive_timeout)
             except TimeoutError:
                 continue
             if not isinstance(raw_frame, str) or len(raw_frame.encode("utf-8")) > _MAX_FRAME_BYTES:
