@@ -86,25 +86,24 @@ mobile source or repository.
 
 ## Current limitations
 
-- The DataChannel accepts diagnostic `transport.ping` / `transport.pong` and
-  the one-time `remote.auth.challenge` / `remote.auth.proof` / `remote.auth.ready`
-  handshake. Other messages are rejected.
+- The DataChannel accepts diagnostic `transport.ping` / `transport.pong`,
+  the one-time remote authorization handshake, and bounded `remote.command`
+  / `remote.response` frames for the documented command allowlist.
 - The desktop issues the challenge through `RemoteSessionStore`, verifies the
   proof against the enrolled mobile Ed25519 key, and keeps the resulting
   short-lived access ticket only in desktop memory. The ticket is not sent to
   the phone, relay, or logs and is revoked when the WebRTC session closes.
-- The bounded local `/ws` command bridge is implemented and connected to
-  the desktop peer behind the explicit `enable_command_bridge=True` opt-in.
-  The default remains disabled until the desktop application deliberately
-  enables it after local API configuration and security checks. Mobile can
-  submit the allowlisted command envelope and consume bounded responses through
-  `MobileWebRtcSession.sendRemoteCommand()` and `remoteResponses`.
+- The desktop application explicitly enables the bounded local `/ws` bridge
+  for its relay peer; `DesktopWebRtcSession` itself remains opt-in by default.
+  Mobile's existing chat, schedules, undo, and approval command methods now
+  route through this authenticated transport when a relay QR session is active.
+  They continue to use the existing direct WebSocket path for legacy pairing.
 - The command bridge does not add screen sharing, audio, or video.
 - The implementation has not yet passed real cellular/CGNAT acceptance tests.
 - Production deployment still requires a hardened TURN host, TLS validation,
   rate/abuse controls, monitoring, and security review.
 
-## Future command-channel requirement
+## Command-channel authorization and routing
 
 Any later remote-control DataChannel must be authorized through the existing
 `RemoteSessionStore` ticket flow and the same device principal, RBAC, approval,
@@ -126,6 +125,7 @@ The planned bridge is:
    server remains responsible for `_mobile_principal`, revalidation,
    `is_allowed`, rate limiting, approval routing, and `bridge` processing.
 
-The adapter remains disabled by default. Desktop integration must explicitly
-enable it only after confirming the local API listener and endpoint settings.
-Do not dispatch raw DataChannel messages directly to command handlers.
+The adapter is enabled only by the desktop application's explicit constructor
+flag and remains disabled for other callers by default. It always targets the
+loopback `/ws` endpoint; do not dispatch raw DataChannel messages directly to
+command handlers. Real-world acceptance and security testing are still required.
