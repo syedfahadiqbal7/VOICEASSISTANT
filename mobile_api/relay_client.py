@@ -145,7 +145,7 @@ def _validate_payload(payload: Any, identity_store) -> tuple[dict[str, Any], str
         "session_id": grant["session_id"],
         "mobile_id": grant["mobile_id"],
         "session_expires_at_ms": grant["session_expires_at_ms"],
-        "ice_servers": ice_servers,
+        "ice_servers": payload["ice_servers"],
     }
     ice_signature = _decode_signature(payload["ice_config_signature"])
     if not identity_store.verify(
