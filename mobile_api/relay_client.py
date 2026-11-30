@@ -79,6 +79,7 @@ def _validate_payload(payload: Any, identity_store) -> tuple[dict[str, Any], str
     grant_fields = {
         "protocol_version", "audience", "relay_url", "session_id", "desktop_id", "mobile_id",
         "desktop_public_key", "mobile_public_key", "issued_at_ms", "expires_at_ms",
+        "session_expires_at_ms",
     }
     if not isinstance(grant, dict) or set(grant) != grant_fields:
         raise RelayClientError("Relay grant fields do not match protocol v1")
@@ -88,12 +89,17 @@ def _validate_payload(payload: Any, identity_store) -> tuple[dict[str, Any], str
         raise RelayClientError("Unsupported relay grant version")
     now_ms = int(time.time() * 1000)
     issued, expires = grant["issued_at_ms"], grant["expires_at_ms"]
+    session_expires = grant["session_expires_at_ms"]
     if (
         type(issued) is not int or type(expires) is not int
+        or type(session_expires) is not int
         or issued > now_ms + 30_000 or expires <= now_ms
         or expires <= issued or expires - issued > 900_000
+        or session_expires <= expires
+        or session_expires - issued > 8 * 60 * 60 * 1000
+        or session_expires <= now_ms
     ):
-        raise RelayClientError("Relay grant is expired or has an invalid lifetime")
+        raise RelayClientError("Relay grant or active session lifetime is invalid or expired")
     desktop = identity_store.status()
     desktop_record = payload["desktop_identity"]
     if (
