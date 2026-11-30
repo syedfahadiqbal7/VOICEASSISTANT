@@ -158,6 +158,11 @@ class MobileWebRtcSession {
 
   Future<void> _handleEnvelope(Map<String, dynamic> envelope) async {
     if (_closed) return;
+    if (envelope['sender_id'] != relay.desktopId ||
+        envelope['recipient_id'] != relay.mobileId ||
+        envelope['session_id'] != relay.sessionId) {
+      throw const MobileRelayException('WebRTC signaling identity or session binding is invalid');
+    }
     if (envelope['message_type'] != 'sdp.offer') {
       if (envelope['message_type'] == 'ice.complete') return;
       throw const MobileRelayException('Unexpected WebRTC signaling message');
