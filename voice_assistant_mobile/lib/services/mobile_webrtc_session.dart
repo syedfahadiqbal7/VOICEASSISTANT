@@ -50,10 +50,13 @@ class MobileWebRtcSession {
         throw const MobileRelayException('ICE server entry contains unsupported fields');
       }
       final rawUrls = entry['urls'];
+      if (rawUrls is List && rawUrls.any((url) => url is! String)) {
+        throw const MobileRelayException('ICE server URLs must be text values');
+      }
       final urls = rawUrls is String
           ? <String>[rawUrls]
           : rawUrls is List
-              ? rawUrls.cast<String>()
+              ? List<String>.from(rawUrls)
               : <String>[];
       if (urls.isEmpty || urls.length > 8 ||
           urls.any((url) => url.isEmpty || url.length > 512)) {
