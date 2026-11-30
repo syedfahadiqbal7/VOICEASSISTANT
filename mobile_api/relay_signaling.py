@@ -44,6 +44,7 @@ class DesktopRelaySignalingTransport:
         self._registry = device_registry
         self._desktop_id = desktop_id
         self._mobile_id = mobile_id
+        self._expected_mobile_public_key = expected_mobile_public_key
         self._session_id = session_id
         self._send_text = send_text
         self._replay = replay_guard or ReplayGuard()
@@ -99,6 +100,18 @@ class DesktopRelaySignalingTransport:
             raise RelaySignalingTransportError("Relay signaling frame is not valid JSON") from error
         if not isinstance(envelope, dict) or envelope.get("message_type") not in _ALLOWED_MESSAGE_TYPES:
             raise RelaySignalingTransportError("Relay frame is not an allowed signaling envelope")
+        # The enrollment must remain active and retain the exact key pinned
+        # by the desktop-signed QR grant for the entire relay session.
+        enrolled = self._registry.get_device_identity(self._mobile_id)
+        if (
+            not isinstance(enrolled, dict)
+            or enrolled.get("device_id") != self._mobile_id
+            or enrolled.get("algorithm") != "Ed25519"
+            or enrolled.get("public_key") != self._expected_mobile_public_key
+        ):
+            raise RelaySignalingTransportError(
+                "Mobile enrollment or public key changed during the relay session"
+            )
         try:
             return verify_mobile_signaling_envelope(
                 envelope,
