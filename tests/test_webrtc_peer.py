@@ -56,9 +56,17 @@ def test_desktop_peer_rejects_misbound_signaling_before_enqueue():
         })
 
 
-def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel():
+def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
     async def scenario():
+        import aioice.ice
         from aiortc import RTCPeerConnection, RTCSessionDescription
+
+        # Keep the in-process smoke test deterministic on hosted Windows runners.
+        monkeypatch.setattr(
+            aioice.ice,
+            "get_host_addresses",
+            lambda *args, **kwargs: ["127.0.0.1"],
+        )
 
         outbound = queue.Queue(maxsize=8)
         statuses = []
@@ -74,6 +82,13 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel():
         channel_open = asyncio.Event()
         pong_received = asyncio.Event()
         mobile_channel = None
+        mobile_states = []
+        mobile.on("iceconnectionstatechange", lambda: mobile_states.append(
+            "ice:" + mobile.iceConnectionState
+        ))
+        mobile.on("connectionstatechange", lambda: mobile_states.append(
+            "connection:" + mobile.connectionState
+        ))
 
         @mobile.on("datachannel")
         def on_datachannel(channel):
@@ -120,7 +135,19 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel():
                     "sdp": mobile.localDescription.sdp,
                 },
             })
-            await asyncio.wait_for(channel_open.wait(), timeout=20)
+            try:
+                await asyncio.wait_for(channel_open.wait(), timeout=20)
+            except asyncio.TimeoutError as error:
+                raise AssertionError(
+                    "DataChannel did not open; desktop_statuses="
+                    + repr(statuses)
+                    + "; mobile_states="
+                    + repr(mobile_states)
+                    + "; mobile_ice="
+                    + str(mobile.iceConnectionState)
+                    + "; mobile_connection="
+                    + str(mobile.connectionState)
+                ) from error
             assert mobile_channel is not None
             mobile_channel.send(json.dumps({
                 "type": "transport.ping",
