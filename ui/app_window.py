@@ -634,6 +634,16 @@ class AgenticVoiceAssistant(ctk.CTk):
                 font=ctk.CTkFont(size=11, weight="bold"),
             ).pack(padx=20, pady=6)
 
+            ctk.CTkLabel(
+                window,
+                text=(
+                    "If TURN is configured, this QR contains temporary device-bound TURN credentials. "
+                    "Do not share or forward it; scan only with the selected paired phone."
+                ),
+                wraplength=490,
+                justify="center",
+            ).pack(padx=20, pady=6)
+
             status = ctk.CTkLabel(
                 window,
                 text="Starting secure outbound relay connection...",
