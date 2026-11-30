@@ -25,6 +25,7 @@ Map<String, dynamic> _payload({
       'mobile_public_key': 'M' * 43,
       'issued_at_ms': issuedAt ?? now,
       'expires_at_ms': expiresAt ?? now + 300000,
+      'session_expires_at_ms': now + 4 * 60 * 60 * 1000,
     },
     'grant_signature': 'S' * 86,
     'desktop_identity': {
@@ -87,7 +88,7 @@ void main() {
       );
     });
 
-    test('rejects expired and overlong grants', () {
+    test('rejects expired authentication grants and invalid session lifetimes', () {
       final now = DateTime.now().millisecondsSinceEpoch;
       expect(
         () => MobileRelayConnection.parsePayload(
