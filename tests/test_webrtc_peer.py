@@ -195,16 +195,26 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
 
         outbound = queue.Queue(maxsize=8)
         statuses = []
+        private_key = Ed25519PrivateKey.generate()
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        registry = _RemoteAuthRegistry(public_key)
+        remote_store = RemoteSessionStore()
         desktop = DesktopWebRtcSession(
             outbound_signaling=outbound,
             desktop_id="d" * 32,
             mobile_device_id="a" * 32,
             session_id="e" * 32,
             ice_servers=[],
+            remote_session_store=remote_store,
+            device_registry=registry,
             on_status=statuses.append,
         )
         mobile = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
         channel_open = asyncio.Event()
+        auth_ready = asyncio.Event()
         pong_received = asyncio.Event()
         mobile_channel = None
         mobile_states = []
@@ -235,6 +245,22 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
                     return
                 if payload.get("type") == "transport.pong":
                     pong_received.set()
+                elif payload.get("type") == "remote.auth.challenge":
+                    proof = {
+                        "protocol_version": 1,
+                        "session_id": payload["session_id"],
+                        "device_id": payload["device_id"],
+                        "challenge": payload["challenge"],
+                        "issued_at_ms": int(time.time() * 1000),
+                    }
+                    signature = private_key.sign(canonical_json(proof))
+                    channel.send(json.dumps({
+                        "type": "remote.auth.proof",
+                        **proof,
+                        "signature": base64.urlsafe_b64encode(signature).decode().rstrip("="),
+                    }))
+                elif payload.get("type") == "remote.auth.ready":
+                    auth_ready.set()
 
         try:
             desktop.start(timeout=15)
@@ -277,6 +303,17 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
                     + str(mobile.connectionState)
                 ) from error
             assert mobile_channel is not None
+            await asyncio.wait_for(auth_ready.wait(), timeout=10)
+            assert "remote_auth_ready" in statuses
+            challenge = desktop._remote_auth_challenge
+            assert challenge is not None
+            assert desktop._remote_auth_ticket
+            assert remote_store.authenticate(
+                session_id=challenge["session_id"],
+                device_id="a" * 32,
+                access_ticket=desktop._remote_auth_ticket,
+                registry=registry,
+            )
             mobile_channel.send(json.dumps({
                 "type": "transport.ping",
                 "nonce": "ci-smoke",
@@ -286,5 +323,6 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
         finally:
             desktop.close()
             await asyncio.wait_for(mobile.close(), timeout=5)
+        assert remote_store.state(challenge["session_id"]) == "unknown"
 
     asyncio.run(scenario())
