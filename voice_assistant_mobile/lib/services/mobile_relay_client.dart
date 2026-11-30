@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
@@ -83,8 +84,27 @@ class MobileRelayConnection {
       expectedSessionId: sessionId,
       replayGuard: _replayGuard,
     );
-    if (!_frames.isClosed) _frames.add(verified);
+    if (_frames.isClosed) return;
+    if (_frames.hasListener) {
+      _frames.add(verified);
+    } else {
+      if (_pendingFrames.length >= 16) {
+        throw const MobileRelayException('Too many signaling frames arrived before a consumer was ready');
+      }
+      _pendingFrames.addLast(verified);
+    }
   }
+
+  final Queue<Map<String, dynamic>> _pendingFrames =
+      ListQueue<Map<String, dynamic>>();
+
+  /// Drain a bounded pre-subscription buffer after a consumer attaches.
+  List<Map<String, dynamic>> takePendingFrames() {
+    final pending = List<Map<String, dynamic>>.from(_pendingFrames);
+    _pendingFrames.clear();
+    return pending;
+  }
+
   final StreamController<Map<String, dynamic>> _frames =
       StreamController<Map<String, dynamic>>.broadcast();
 
