@@ -97,6 +97,7 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel():
             desktop.start(timeout=15)
             message_type, offer = outbound.get(timeout=5)
             assert message_type == "sdp.offer"
+            assert set(offer) == {"type", "sdp"}
             assert offer["type"] == "offer"
             assert "a=candidate:" in offer["sdp"]
             await mobile.setRemoteDescription(
