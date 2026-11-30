@@ -93,8 +93,13 @@ mobile source or repository.
   proof against the enrolled mobile Ed25519 key, and keeps the resulting
   short-lived access ticket only in desktop memory. The ticket is not sent to
   the phone, relay, or logs and is revoked when the WebRTC session closes.
-- The local `/ws` command bridge is not yet connected. No remote-control
-  command, screen sharing, audio, or video is available.
+- The bounded local `/ws` command bridge is implemented and connected to
+  the desktop peer behind the explicit `enable_command_bridge=True` opt-in.
+  The default remains disabled until the desktop application deliberately
+  enables it after local API configuration and security checks. Mobile can
+  submit the allowlisted command envelope and consume bounded responses through
+  `MobileWebRtcSession.sendRemoteCommand()` and `remoteResponses`.
+- The command bridge does not add screen sharing, audio, or video.
 - The implementation has not yet passed real cellular/CGNAT acceptance tests.
 - Production deployment still requires a hardened TURN host, TLS validation,
   rate/abuse controls, monitoring, and security review.
@@ -113,15 +118,14 @@ The planned bridge is:
    identity. Desktop verifies it and obtains a short-lived access ticket
    locally. The ticket stays on the desktop; the phone receives only an
    authorization-ready status.
-3. **Next:** Desktop opens a loopback WebSocket client to the existing `/ws` endpoint,
-   supplying the existing `x-voiceassistant-session-id`,
-   `x-voiceassistant-session-ticket`, and `x-voiceassistant-device-id`
-   headers. The ticket is never sent through the relay or exposed to the phone.
-4. A bounded DataChannel adapter forwards only the existing JSON request and
-   response frames. The existing server remains responsible for
-   `_mobile_principal`, revalidation, `is_allowed`, rate limiting, approval
-   routing, and `bridge` processing. Tickets must be refreshed before expiry
-   and must never be logged or persisted in plaintext.
+3. **Implemented in the adapter milestone:** Desktop opens a loopback WebSocket
+   client to the existing `/ws` endpoint with the existing session, ticket,
+   and device headers. The ticket remains desktop-only.
+4. **Implemented in the adapter milestone:** A bounded DataChannel adapter
+   forwards only allowlisted JSON request and response frames. The existing
+   server remains responsible for `_mobile_principal`, revalidation,
+   `is_allowed`, rate limiting, approval routing, and `bridge` processing.
 
-This bridge is not implemented in this milestone. Do not dispatch raw
-DataChannel messages directly to command handlers.
+The adapter remains disabled by default. Desktop integration must explicitly
+enable it only after confirming the local API listener and endpoint settings.
+Do not dispatch raw DataChannel messages directly to command handlers.
