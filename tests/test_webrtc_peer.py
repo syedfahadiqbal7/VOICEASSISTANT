@@ -176,7 +176,7 @@ def test_webrtc_remote_auth_rejects_invalid_signature_without_issuing_ticket():
     assert statuses[-1] == "remote_auth_rejected"
     assert channel.messages == []
     assert desktop._remote_auth_ticket is None
-    assert store.state(challenge["session_id"]) == "pending"
+    assert store.state(challenge["session_id"]) == "unknown"
     desktop.close()
     assert store.state(challenge["session_id"]) == "unknown"
 
