@@ -127,8 +127,6 @@ class DesktopWebRtcSession:
             raise WebRtcPeerError(str(self._startup_error)) from self._startup_error
 
     def handle_signaling(self, envelope: dict[str, Any]) -> None:
-        if self._stop.is_set() or self._loop is None or self._incoming is None:
-            raise WebRtcPeerError("WebRTC peer is not accepting signaling")
         if (
             not isinstance(envelope, dict)
             or envelope.get("sender_id") != self._mobile_device_id
@@ -137,6 +135,8 @@ class DesktopWebRtcSession:
             or envelope.get("message_type") not in {"sdp.answer", "ice.complete"}
         ):
             raise WebRtcPeerError("Unsupported, misbound, or unverified WebRTC signaling message")
+        if self._stop.is_set() or self._loop is None or self._incoming is None:
+            raise WebRtcPeerError("WebRTC peer is not accepting signaling")
         self._loop.call_soon_threadsafe(self._enqueue_incoming, envelope)
 
     def _enqueue_incoming(self, envelope: dict[str, Any]) -> None:
