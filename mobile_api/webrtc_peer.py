@@ -82,6 +82,8 @@ class DesktopWebRtcSession:
         mobile_device_id: str,
         session_id: str,
         ice_servers: list[dict[str, Any]] | None = None,
+        remote_session_store=None,
+        device_registry=None,
         on_status: Callable[[str], None] | None = None,
     ) -> None:
         if (
@@ -94,6 +96,13 @@ class DesktopWebRtcSession:
         self._mobile_device_id = mobile_device_id
         self._session_id = session_id
         self._ice_servers = _validate_ice_servers(ice_servers or [], mobile_device_id)
+        if (remote_session_store is None) != (device_registry is None):
+            raise WebRtcPeerError("Remote-session store and device registry must be supplied together")
+        self._remote_session_store = remote_session_store
+        self._device_registry = device_registry
+        self._remote_auth_challenge: dict[str, Any] | None = None
+        self._remote_auth_ticket: str | None = None
+        self._remote_auth_completed = False
         self._on_status = on_status
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -213,6 +222,19 @@ class DesktopWebRtcSession:
         @channel.on("open")
         def on_channel_open():
             self._status("data_channel_open")
+            if self._remote_session_store is None:
+                return
+            try:
+                challenge = self._remote_session_store.create_challenge(
+                    self._mobile_device_id, self._device_registry,
+                    challenge_ttl_seconds=90, session_ttl_seconds=600,
+                )
+                self._remote_auth_challenge = challenge
+                channel.send(json.dumps({"type": "remote.auth.challenge", **challenge}, separators=(",", ":")))
+                self._status("remote_auth_challenge_sent")
+            except Exception:
+                self._status("remote_auth_challenge_failed")
+                self._stop.set()
 
         @channel.on("close")
         def on_channel_close():
@@ -228,15 +250,16 @@ class DesktopWebRtcSession:
             except (ValueError, TypeError):
                 self._status("data_channel_invalid_message")
                 return
-            if not isinstance(value, dict) or set(value) != {"type", "nonce"}:
+            if not isinstance(value, dict) or not isinstance(value.get("type"), str):
                 self._status("data_channel_message_rejected")
                 return
-            if value["type"] == "transport.ping" and isinstance(value["nonce"], str) and len(value["nonce"]) <= 128:
+            if value["type"] == "transport.ping" and set(value) == {"type", "nonce"} and isinstance(value["nonce"], str) and len(value["nonce"]) <= 128:
                 channel.send(json.dumps({"type": "transport.pong", "nonce": value["nonce"]}, separators=(",", ":")))
-            elif value["type"] == "transport.pong":
+            elif value["type"] == "transport.pong" and set(value) == {"type", "nonce"}:
                 self._status("transport_ping_received")
+            elif value["type"] == "remote.auth.proof":
+                self._complete_remote_authentication(value, channel)
             else:
-                # In particular, no remote-control command type is recognized.
                 self._status("data_channel_message_rejected")
 
         self._status("creating_offer")
@@ -285,8 +308,48 @@ class DesktopWebRtcSession:
             self._channel = None
             self._status("closed")
 
+    def _complete_remote_authentication(self, value: dict[str, Any], channel) -> None:
+        challenge = self._remote_auth_challenge
+        store = self._remote_session_store
+        if challenge is None or store is None or self._remote_auth_completed:
+            self._status("remote_auth_rejected")
+            return
+        required = {"type", "session_id", "device_id", "challenge", "issued_at_ms", "signature"}
+        if (set(value) != required or value.get("session_id") != challenge.get("session_id")
+                or value.get("device_id") != self._mobile_device_id
+                or value.get("challenge") != challenge.get("challenge")
+                or type(value.get("issued_at_ms")) is not int
+                or not isinstance(value.get("signature"), str)):
+            self._status("remote_auth_rejected")
+            store.revoke_session(challenge["session_id"])
+            self._remote_auth_challenge = None
+            return
+        try:
+            result = store.complete_challenge(
+                session_id=value["session_id"], device_id=value["device_id"],
+                challenge=value["challenge"], issued_at_ms=value["issued_at_ms"],
+                signature=value["signature"], registry=self._device_registry,
+            )
+        except Exception:
+            self._status("remote_auth_rejected")
+            self._remote_auth_challenge = None
+            return
+        self._remote_auth_completed = True
+        self._remote_auth_ticket = result["access_ticket"]
+        channel.send(json.dumps({
+            "type": "remote.auth.ready",
+            "session_id": result["session_id"],
+            "expires_at_ms": result["expires_at_ms"],
+        }, separators=(",", ":")))
+        self._status("remote_auth_ready")
+
     def close(self, timeout: float = 10.0) -> None:
         self._stop.set()
+        challenge = self._remote_auth_challenge
+        if challenge is not None and self._remote_session_store is not None:
+            self._remote_session_store.revoke_session(challenge["session_id"])
+            self._remote_auth_challenge = None
+        self._remote_auth_ticket = None
         loop = self._loop
         peer = self._pc
         if loop is not None and peer is not None and loop.is_running():
