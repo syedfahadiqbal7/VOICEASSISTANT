@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voice_assistant_mobile/services/mobile_relay_client.dart';
 
+String _repeat(String value, int count) => List.filled(count, value).join();
+
 Map<String, dynamic> _payload({
   String relayUrl = 'wss://relay.example.com',
   int? issuedAt,
@@ -18,28 +20,28 @@ Map<String, dynamic> _payload({
       'protocol_version': 1,
       'audience': audience,
       'relay_url': relayUrl,
-      'session_id': 'a' * 32,
-      'desktop_id': 'b' * 32,
-      'mobile_id': 'c' * 32,
-      'desktop_public_key': 'D' * 43,
-      'mobile_public_key': 'M' * 43,
+      'session_id': _repeat('a', 32),
+      'desktop_id': _repeat('b', 32),
+      'mobile_id': _repeat('c', 32),
+      'desktop_public_key': _repeat('D', 43),
+      'mobile_public_key': _repeat('M', 43),
       'issued_at_ms': issuedAt ?? now,
       'expires_at_ms': expiresAt ?? now + 300000,
       'session_expires_at_ms': now + 4 * 60 * 60 * 1000,
     },
-    'grant_signature': 'S' * 86,
+    'grant_signature': _repeat('S', 86),
     'ice_servers': <Map<String, dynamic>>[],
-    'ice_config_signature': 'I' * 86,
+    'ice_config_signature': _repeat('I', 86),
     'desktop_identity': {
-      'identity_id': 'b' * 32,
+      'identity_id': _repeat('b', 32),
       'algorithm': 'Ed25519',
-      'public_key': 'D' * 43,
-      'fingerprint_sha256': '1' * 64,
+      'public_key': _repeat('D', 43),
+      'fingerprint_sha256': _repeat('1', 64),
     },
     'mobile_identity': {
-      'device_id': 'c' * 32,
+      'device_id': _repeat('c', 32),
       'algorithm': 'Ed25519',
-      'fingerprint_sha256': '2' * 64,
+      'fingerprint_sha256': _repeat('2', 64),
     },
   };
 }
