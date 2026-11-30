@@ -186,6 +186,57 @@ def test_desktop_client_proves_challenge_and_waits_for_authenticated_peer(monkey
     assert identity.verify(identity.public_key, canonical_json(proof), signature)
 
 
+def test_authenticated_relay_session_remains_open_after_qr_wait_deadline(monkeypatch):
+    import time
+
+    identity, payload = _payload()
+    stop_event = threading.Event()
+
+    class PersistentSocket(FakeSocket):
+        def __init__(self, event):
+            super().__init__(event)
+            self.peer_ready_at = None
+
+        def recv(self, timeout=None):
+            if self.frames:
+                raw = self.frames.pop(0)
+                if json.loads(raw).get("type") == "relay.peer_ready":
+                    self.peer_ready_at = time.monotonic()
+                return raw
+            if self.peer_ready_at is not None and time.monotonic() - self.peer_ready_at >= 1.2:
+                self.stop_event.set()
+            time.sleep(min(timeout or 0.05, 0.05))
+            raise TimeoutError()
+
+    fake_socket = PersistentSocket(stop_event)
+
+    class Connection:
+        def __enter__(self):
+            return fake_socket
+
+        def __exit__(self, *_args):
+            return False
+
+    websockets = types.ModuleType("websockets")
+    sync = types.ModuleType("websockets.sync")
+    client = types.ModuleType("websockets.sync.client")
+    client.connect = lambda *_args, **_kwargs: Connection()
+    monkeypatch.setitem(sys.modules, "websockets", websockets)
+    monkeypatch.setitem(sys.modules, "websockets.sync", sync)
+    monkeypatch.setitem(sys.modules, "websockets.sync.client", client)
+
+    statuses = []
+    run_desktop_relay_session(
+        payload,
+        identity_store=identity,
+        stop_event=stop_event,
+        on_status=statuses.append,
+        peer_wait_timeout=1,
+    )
+    assert statuses[-1] == "stopped"
+    assert "peer_authenticated" in statuses
+
+
 def test_client_rejects_qr_grant_for_another_desktop_identity():
     identity, payload = _payload()
     payload["grant"]["desktop_id"] = "d" * 32
