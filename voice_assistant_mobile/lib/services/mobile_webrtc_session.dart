@@ -41,6 +41,8 @@ class MobileWebRtcSession {
   bool _closed = false;
   bool _offerHandled = false;
   bool _remoteAuthProofSent = false;
+  String? _remoteAuthSessionId;
+  int? _remoteAuthExpiryMs;
 
   static List<Map<String, dynamic>> validateIceServers(
     dynamic value, {
@@ -284,10 +286,457 @@ class MobileWebRtcSession {
         if (decoded.keys.toSet().difference(fields).isNotEmpty ||
             decoded.length != fields.length ||
             decoded['session_id'] is! String ||
-            !RegExp(r'^[0-9a-f]{32}$')
+            decoded['session_id'] != _remoteAuthSessionId ||
+            !RegExp(r'^[0-9a-f]{32}
+          _status('remote_auth_rejected');
+        } else {
+          _status('remote_auth_ready');
+        }
+        return;
+      }
+
+      if (type != 'transport.ping' && type != 'transport.pong') {
+        _status('data_channel_message_rejected');
+        return;
+      }
+      if (decoded.keys.toSet().difference({'type', 'nonce'}).isNotEmpty ||
+          decoded.length != 2 ||
+          decoded['nonce'] is! String ||
+          (decoded['nonce'] as String).length > 128) {
+        _status('data_channel_message_rejected');
+        return;
+      }
+      if (type == 'transport.ping') {
+        unawaited(
+          channel.send(
+            RTCDataChannelMessage(
+              jsonEncode({'type': 'transport.pong', 'nonce': decoded['nonce']}),
+            ),
+          ),
+        );
+      } else {
+        _status('transport_ping_received');
+      }
+    };
+  }
+
+  Future<void> _answerRemoteAuthChallenge(
+    Map<String, dynamic> challenge,
+    RTCDataChannel channel,
+  ) async {
+    if (_remoteAuthProofSent) {
+      _status('remote_auth_rejected');
+      return;
+    }
+    const fields = {
+      'type',
+      'protocol_version',
+      'session_id',
+      'device_id',
+      'challenge',
+      'expires_at_ms',
+    };
+    final expiry = challenge['expires_at_ms'];
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final challengeText = challenge['challenge'];
+    final sessionId = challenge['session_id'];
+    if (challenge.keys.toSet().difference(fields).isNotEmpty ||
+        challenge.length != fields.length ||
+        challenge['protocol_version'] != 1 ||
+        sessionId is! String ||
+        !RegExp(r'^[0-9a-f]{32}$').hasMatch(sessionId) ||
+        challenge['device_id'] != relay.mobileId ||
+        challengeText is! String ||
+        !RegExp(r'^[A-Za-z0-9_-]{20,128}$').hasMatch(challengeText) ||
+        expiry is! int ||
+        expiry <= now ||
+        expiry > now + 180000) {
+      _status('remote_auth_rejected');
+      return;
+    }
+
+    _remoteAuthProofSent = true;
+    _remoteAuthSessionId = sessionId;
+    _remoteAuthExpiryMs = expiry;
+    final proof = <String, dynamic>{
+      'protocol_version': 1,
+      'session_id': sessionId,
+      'device_id': relay.mobileId,
+      'challenge': challengeText,
+      'issued_at_ms': now,
+    };
+    try {
+      final signature = await MobileIdentityService().sign(
+        canonicalSignalingBytes(proof),
+      );
+      if (_closed ||
+          channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+        return;
+      }
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'remote.auth.proof',
+            ...proof,
+            'signature': base64Url.encode(signature).replaceAll('=', ''),
+          }),
+        ),
+      );
+      _status('remote_auth_proof_sent');
+    } catch (_) {
+      _remoteAuthProofSent = false;
+      _status('remote_auth_rejected');
+    }
+  }
+
+  Future<void> sendHealthPing() async {
+    final channel = _channel;
+    if (_closed ||
+        channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw const MobileRelayException(
+        'WebRTC diagnostic channel is not open',
+      );
+    }
+
+    final nonce = Random.secure().nextInt(1 << 32).toRadixString(16);
+    await channel.send(
+      RTCDataChannelMessage(
+        jsonEncode({'type': 'transport.ping', 'nonce': nonce}),
+      ),
+    );
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    await _relaySubscription?.cancel();
+    _relaySubscription = null;
+
+    final channel = _channel;
+    _channel = null;
+    await channel?.close();
+
+    final peer = _peer;
+    _peer = null;
+    await peer?.close();
+    await peer?.dispose();
+    _status('closed');
+  }
+
+  void _status(String value) {
+    try {
+      onStatus?.call(value);
+    } catch (_) {
+      // Observability callbacks must not break WebRTC teardown or negotiation.
+    }
+  }
+}
+).hasMatch(challenge['session_id'] as String) ||
+        challenge['device_id'] != relay.mobileId ||
+        challenge['challenge'] is! String ||
+        !RegExp(r'^[A-Za-z0-9_-]{20,128}    final channel = _channel;
+    if (_closed ||
+        channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw const MobileRelayException(
+        'WebRTC diagnostic channel is not open',
+      );
+    }
+
+    final nonce = Random.secure().nextInt(1 << 32).toRadixString(16);
+    await channel.send(
+      RTCDataChannelMessage(
+        jsonEncode({'type': 'transport.ping', 'nonce': nonce}),
+      ),
+    );
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    await _relaySubscription?.cancel();
+    _relaySubscription = null;
+
+    final channel = _channel;
+    _channel = null;
+    await channel?.close();
+
+    final peer = _peer;
+    _peer = null;
+    await peer?.close();
+    await peer?.dispose();
+    _status('closed');
+  }
+
+  void _status(String value) {
+    try {
+      onStatus?.call(value);
+    } catch (_) {
+      // Observability callbacks must not break WebRTC teardown or negotiation.
+    }
+  }
+}
+).hasMatch(decoded['session_id'] as String) ||
+            decoded['expires_at_ms'] is! int ||
+            (decoded['expires_at_ms'] as int) <=
+                DateTime.now().millisecondsSinceEpoch) {
+          _status('remote_auth_rejected');
+        } else {
+          _status('remote_auth_ready');
+        }
+      } else if (decoded['type'] == 'transport.ping' ||
+          decoded['type'] == 'transport.pong') {
+        if (decoded.keys.toSet().difference({'type', 'nonce'}).isNotEmpty ||
+            decoded.length != 2 ||
+            decoded['nonce'] is! String ||
+            (decoded['nonce'] as String).length > 128) {
+          _status('data_channel_message_rejected');
+          return;
+        }
+      } else {
+        _status('data_channel_message_rejected');
+        return;
+      }
+
+      if (decoded['type'] == 'transport.ping') {
+        unawaited(
+          channel.send(
+            RTCDataChannelMessage(
+              jsonEncode({
+                'type': 'transport.pong',
+                'nonce': decoded['nonce'],
+              }),
+            ),
+          ),
+        );
+      } else if (decoded['type'] == 'transport.pong') {
+        _status('transport_ping_received');
+      } else {
+        // No remote-control command is recognized or dispatched here.
+        _status('data_channel_message_rejected');
+      }
+    };
+  }
+
+  Future<void> sendHealthPing() async {
+    final channel = _channel;
+    if (_closed ||
+        channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw const MobileRelayException(
+        'WebRTC diagnostic channel is not open',
+      );
+    }
+
+    final nonce = Random.secure().nextInt(1 << 32).toRadixString(16);
+    await channel.send(
+      RTCDataChannelMessage(
+        jsonEncode({'type': 'transport.ping', 'nonce': nonce}),
+      ),
+    );
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    await _relaySubscription?.cancel();
+    _relaySubscription = null;
+
+    final channel = _channel;
+    _channel = null;
+    await channel?.close();
+
+    final peer = _peer;
+    _peer = null;
+    await peer?.close();
+    await peer?.dispose();
+    _status('closed');
+  }
+
+  void _status(String value) {
+    try {
+      onStatus?.call(value);
+    } catch (_) {
+      // Observability callbacks must not break WebRTC teardown or negotiation.
+    }
+  }
+}
+)
+            .hasMatch(challenge['challenge'] as String) ||
+        expiresAt is! int ||
+        expiresAt <= now ||
+        expiresAt > now + 180000) {
+      _status('remote_auth_rejected');
+      return;
+    }
+
+    _remoteAuthProofSent = true;
+    final issuedAt = now;
+    final proof = <String, dynamic>{
+      'protocol_version': 1,
+      'session_id': challenge['session_id'],
+      'device_id': relay.mobileId,
+      'challenge': challenge['challenge'],
+      'issued_at_ms': issuedAt,
+    };
+    try {
+      final signature = await MobileIdentityService().sign(
+        canonicalSignalingBytes(proof),
+      );
+      if (_closed ||
+          channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+        return;
+      }
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'remote.auth.proof',
+            ...proof,
+            'signature': base64Url.encode(signature).replaceAll('=', ''),
+          }),
+        ),
+      );
+      _status('remote_auth_proof_sent');
+    } catch (_) {
+      _remoteAuthProofSent = false;
+      _status('remote_auth_rejected');
+    }
+  }
+
+  Future<void> sendHealthPing() async {
+    final channel = _channel;
+    if (_closed ||
+        channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw const MobileRelayException(
+        'WebRTC diagnostic channel is not open',
+      );
+    }
+
+    final nonce = Random.secure().nextInt(1 << 32).toRadixString(16);
+    await channel.send(
+      RTCDataChannelMessage(
+        jsonEncode({'type': 'transport.ping', 'nonce': nonce}),
+      ),
+    );
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    await _relaySubscription?.cancel();
+    _relaySubscription = null;
+
+    final channel = _channel;
+    _channel = null;
+    await channel?.close();
+
+    final peer = _peer;
+    _peer = null;
+    await peer?.close();
+    await peer?.dispose();
+    _status('closed');
+  }
+
+  void _status(String value) {
+    try {
+      onStatus?.call(value);
+    } catch (_) {
+      // Observability callbacks must not break WebRTC teardown or negotiation.
+    }
+  }
+}
+).hasMatch(decoded['session_id'] as String) ||
+            decoded['expires_at_ms'] is! int ||
+            (decoded['expires_at_ms'] as int) <=
+                DateTime.now().millisecondsSinceEpoch) {
+          _status('remote_auth_rejected');
+        } else {
+          _status('remote_auth_ready');
+        }
+      } else if (decoded['type'] == 'transport.ping' ||
+          decoded['type'] == 'transport.pong') {
+        if (decoded.keys.toSet().difference({'type', 'nonce'}).isNotEmpty ||
+            decoded.length != 2 ||
+            decoded['nonce'] is! String ||
+            (decoded['nonce'] as String).length > 128) {
+          _status('data_channel_message_rejected');
+          return;
+        }
+      } else {
+        _status('data_channel_message_rejected');
+        return;
+      }
+
+      if (decoded['type'] == 'transport.ping') {
+        unawaited(
+          channel.send(
+            RTCDataChannelMessage(
+              jsonEncode({
+                'type': 'transport.pong',
+                'nonce': decoded['nonce'],
+              }),
+            ),
+          ),
+        );
+      } else if (decoded['type'] == 'transport.pong') {
+        _status('transport_ping_received');
+      } else {
+        // No remote-control command is recognized or dispatched here.
+        _status('data_channel_message_rejected');
+      }
+    };
+  }
+
+  Future<void> sendHealthPing() async {
+    final channel = _channel;
+    if (_closed ||
+        channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw const MobileRelayException(
+        'WebRTC diagnostic channel is not open',
+      );
+    }
+
+    final nonce = Random.secure().nextInt(1 << 32).toRadixString(16);
+    await channel.send(
+      RTCDataChannelMessage(
+        jsonEncode({'type': 'transport.ping', 'nonce': nonce}),
+      ),
+    );
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    await _relaySubscription?.cancel();
+    _relaySubscription = null;
+
+    final channel = _channel;
+    _channel = null;
+    await channel?.close();
+
+    final peer = _peer;
+    _peer = null;
+    await peer?.close();
+    await peer?.dispose();
+    _status('closed');
+  }
+
+  void _status(String value) {
+    try {
+      onStatus?.call(value);
+    } catch (_) {
+      // Observability callbacks must not break WebRTC teardown or negotiation.
+    }
+  }
+}
+)
                 .hasMatch(decoded['session_id'] as String) ||
             expiry is! int ||
-            expiry <= DateTime.now().millisecondsSinceEpoch) {
+            expiry <= DateTime.now().millisecondsSinceEpoch ||
+            expiry > (_remoteAuthExpiryMs ?? 0) + 600000) {
           _status('remote_auth_rejected');
         } else {
           _status('remote_auth_ready');
