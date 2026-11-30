@@ -1,3 +1,5 @@
+import 'dart:core' as core;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voice_assistant_mobile/services/mobile_webrtc_session.dart';
 import 'package:voice_assistant_mobile/services/mobile_relay_client.dart';
@@ -7,7 +9,7 @@ void main() {
 
   group('Mobile WebRTC ICE configuration', () {
     test('accepts STUN and per-device expiring TURN credentials', () {
-      final expiry = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
+      final expiry = core.DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
       final username = '$expiry:$mobileId';
       final config = MobileWebRtcSession.validateIceServers(
         [
@@ -46,7 +48,7 @@ void main() {
         ),
         throwsA(isA<MobileRelayException>()),
       );
-      final expiry = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
+      final expiry = core.DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
       expect(
         () => MobileWebRtcSession.validateIceServers(
           [{
