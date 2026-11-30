@@ -168,6 +168,7 @@ class MobileRelayConnection {
     const grantFields = {
       'protocol_version', 'audience', 'relay_url', 'session_id', 'desktop_id', 'mobile_id',
       'desktop_public_key', 'mobile_public_key', 'issued_at_ms', 'expires_at_ms',
+      'session_expires_at_ms',
     };
     if (grant is! Map<String, dynamic> ||
         grant.keys.toSet().difference(grantFields).isNotEmpty ||
@@ -185,9 +186,13 @@ class MobileRelayConnection {
     final now = DateTime.now().millisecondsSinceEpoch;
     final issued = grant['issued_at_ms'] as int;
     final expires = grant['expires_at_ms'] as int;
+    final sessionExpires = grant['session_expires_at_ms'] as int;
     if (issued > now + 30000 || expires <= now ||
-        expires <= issued || expires - issued > 900000) {
-      throw const MobileRelayException('Relay grant is expired or has an invalid lifetime');
+        expires <= issued || expires - issued > 900000 ||
+        sessionExpires <= expires ||
+        sessionExpires - issued > 8 * 60 * 60 * 1000 ||
+        sessionExpires <= now) {
+      throw const MobileRelayException('Relay grant or active session lifetime is invalid or expired');
     }
     final signature = value['grant_signature'];
     if (signature is! String ||
