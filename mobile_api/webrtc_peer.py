@@ -76,10 +76,11 @@ def _validate_ice_servers(value: Any, mobile_device_id: str) -> list[dict[str, A
 
 
 class DesktopWebRtcSession:
-    """Thread-hosted aiortc peer with a bounded relay signaling queue.
+    """Thread-hosted aiortc peer with bounded signaling and command queues.
 
     handle_signaling() accepts only already-verified envelope objects from
-    DesktopRelaySignalingTransport. The data channel is diagnostic-only.
+    DesktopRelaySignalingTransport. Remote commands require the separate
+    enrolled-device proof and a desktop-only short-lived /ws access ticket.
     """
 
     def __init__(
