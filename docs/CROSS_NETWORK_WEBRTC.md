@@ -1,9 +1,9 @@
 # Cross-network WebRTC setup
 
-This document covers the first WebRTC transport milestone for the desktop and
-Flutter clients. The relay remains a signaling-only forwarder. WebRTC carries
-only a diagnostic ping/pong DataChannel in this milestone; it does not expose
-desktop commands, screen capture, audio, or video.
+This document covers the WebRTC transport and device-authentication milestones
+for the desktop and Flutter clients. The relay remains a signaling-only
+forwarder. WebRTC carries diagnostic ping/pong plus a device-bound challenge
+proof; it does not expose desktop commands, screen capture, audio, or video.
 
 ## Runtime
 
@@ -86,9 +86,15 @@ mobile source or repository.
 
 ## Current limitations
 
-- The diagnostic DataChannel accepts only `transport.ping` and
-  `transport.pong`; all other messages are rejected.
-- There is no remote-control command bridge, screen sharing, audio, or video.
+- The DataChannel accepts diagnostic `transport.ping` / `transport.pong` and
+  the one-time `remote.auth.challenge` / `remote.auth.proof` / `remote.auth.ready`
+  handshake. Other messages are rejected.
+- The desktop issues the challenge through `RemoteSessionStore`, verifies the
+  proof against the enrolled mobile Ed25519 key, and keeps the resulting
+  short-lived access ticket only in desktop memory. The ticket is not sent to
+  the phone, relay, or logs and is revoked when the WebRTC session closes.
+- The local `/ws` command bridge is not yet connected. No remote-control
+  command, screen sharing, audio, or video is available.
 - The implementation has not yet passed real cellular/CGNAT acceptance tests.
 - Production deployment still requires a hardened TURN host, TLS validation,
   rate/abuse controls, monitoring, and security review.
@@ -101,12 +107,13 @@ policy, and audit checks used by the existing mobile API. The four-hour relay
 transport grant is not a command authorization ticket.
 
 The planned bridge is:
-1. Desktop issues a short-lived `RemoteSessionStore` challenge over the already
-   authenticated DataChannel.
-2. Mobile signs the challenge with its enrolled Ed25519 identity. Desktop
-   verifies it and obtains a short-lived access ticket locally. The ticket
-   stays on the desktop; the phone receives only an authorization-ready status.
-3. Desktop opens a loopback WebSocket client to the existing `/ws` endpoint,
+1. **Implemented:** Desktop issues a short-lived `RemoteSessionStore` challenge
+   over the authenticated DataChannel.
+2. **Implemented:** Mobile signs the challenge with its enrolled Ed25519
+   identity. Desktop verifies it and obtains a short-lived access ticket
+   locally. The ticket stays on the desktop; the phone receives only an
+   authorization-ready status.
+3. **Next:** Desktop opens a loopback WebSocket client to the existing `/ws` endpoint,
    supplying the existing `x-voiceassistant-session-id`,
    `x-voiceassistant-session-ticket`, and `x-voiceassistant-device-id`
    headers. The ticket is never sent through the relay or exposed to the phone.
