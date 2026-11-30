@@ -95,9 +95,12 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
             nonlocal mobile_channel
             mobile_channel = channel
 
-            @channel.on("open")
-            def on_open():
+            if channel.readyState == "open":
                 channel_open.set()
+            else:
+                @channel.on("open")
+                def on_open():
+                    channel_open.set()
 
             @channel.on("message")
             def on_message(message):
