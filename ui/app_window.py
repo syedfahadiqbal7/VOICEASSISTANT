@@ -710,7 +710,10 @@ class AgenticVoiceAssistant(ctk.CTk):
                     ice_servers = payload["ice_servers"]
                     def report_webrtc_status(value):
                         report_status("webrtc:" + value)
-                        if value in {"failed", "ice_failed", "close_timeout"}:
+                        if value in {
+                            "failed", "ice_failed", "close_timeout",
+                            "disconnected", "closed", "data_channel_closed",
+                        }:
                             stop_event.set()
 
                     peer = DesktopWebRtcSession(
