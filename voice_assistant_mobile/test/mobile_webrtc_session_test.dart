@@ -3,30 +3,58 @@ import 'package:voice_assistant_mobile/services/mobile_webrtc_session.dart';
 import 'package:voice_assistant_mobile/services/mobile_relay_client.dart';
 
 void main() {
+  const mobileId = 'c' * 32;
+
   group('Mobile WebRTC ICE configuration', () {
-    test('accepts STUN and TURN entries with expiring credentials', () {
+    test('accepts STUN and per-device expiring TURN credentials', () {
+      final expiry = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
+      final username = '$expiry:$mobileId';
       final config = MobileWebRtcSession.validateIceServers(
         [
-        {'urls': ['stun:stun.example.net:3478']},
-        {
-          'urls': ['turn:turn.example.net:3478', 'turns:turn.example.net:5349'],
-          'username': 'expiry:device',
-          'credential': 'short-lived',
-        },
+          {'urls': ['stun:stun.example.net:3478']},
+          {
+            'urls': ['turn:turn.example.net:3478', 'turns:turn.example.net:5349'],
+            'username': username,
+            'credential': 'short-lived',
+          },
         ],
-        expectedMobileId: 'c' * 32,
+        expectedMobileId: mobileId,
       );
       expect(config, hasLength(2));
-      expect(config.last['username'], 'expiry:device');
+      expect(config.last['username'], username);
     });
 
     test('rejects TURN entries without credentials', () {
       expect(
         () => MobileWebRtcSession.validateIceServers(
-          [
-          {'urls': 'turn:turn.example.net:3478'},
-          ],
-          expectedMobileId: 'c' * 32,
+          [{'urls': 'turn:turn.example.net:3478'}],
+          expectedMobileId: mobileId,
+        ),
+        throwsA(isA<MobileRelayException>()),
+      );
+    });
+
+    test('rejects static or mismatched TURN credentials', () {
+      expect(
+        () => MobileWebRtcSession.validateIceServers(
+          [{
+            'urls': 'turn:turn.example.net:3478',
+            'username': 'static-user',
+            'credential': 'static-password',
+          }],
+          expectedMobileId: mobileId,
+        ),
+        throwsA(isA<MobileRelayException>()),
+      );
+      final expiry = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
+      expect(
+        () => MobileWebRtcSession.validateIceServers(
+          [{
+            'urls': 'turn:turn.example.net:3478',
+            'username': '$expiry:${'d' * 32}',
+            'credential': 'short-lived',
+          }],
+          expectedMobileId: mobileId,
         ),
         throwsA(isA<MobileRelayException>()),
       );
@@ -34,19 +62,21 @@ void main() {
 
     test('rejects unsupported schemes and credentialed STUN entries', () {
       expect(
-        () => MobileWebRtcSession.validateIceServers([
-          {'urls': 'https://stun.example.net'},
-        ]),
+        () => MobileWebRtcSession.validateIceServers(
+          [{'urls': 'https://stun.example.net'}],
+          expectedMobileId: mobileId,
+        ),
         throwsA(isA<MobileRelayException>()),
       );
       expect(
-        () => MobileWebRtcSession.validateIceServers([
-          {
+        () => MobileWebRtcSession.validateIceServers(
+          [{
             'urls': 'stun:stun.example.net',
             'username': 'not-allowed',
             'credential': 'not-allowed',
-          },
-        ]),
+          }],
+          expectedMobileId: mobileId,
+        ),
         throwsA(isA<MobileRelayException>()),
       );
     });
@@ -55,14 +85,15 @@ void main() {
       expect(
         () => MobileWebRtcSession.validateIceServers(
           List.filled(9, {'urls': 'stun:stun.example.net'}),
-          expectedMobileId: 'c' * 32,
+          expectedMobileId: mobileId,
         ),
         throwsA(isA<MobileRelayException>()),
       );
       expect(
-        () => MobileWebRtcSession.validateIceServers([
-          {'urls': ['stun:stun.example.net', 42]},
-        ]),
+        () => MobileWebRtcSession.validateIceServers(
+          [{'urls': ['stun:stun.example.net', 42]}],
+          expectedMobileId: mobileId,
+        ),
         throwsA(isA<MobileRelayException>()),
       );
     });
