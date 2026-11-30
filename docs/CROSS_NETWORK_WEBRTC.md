@@ -70,12 +70,19 @@ the TURN host firewall and upstream network firewall. Enable TLS certificates
 and monitoring before production use. Restrict administrative access to the
 TURN host; do not expose the coturn CLI.
 
-The desktop generates per-device TURN REST credentials using HMAC-SHA1. The
-shared secret is never sent to the phone. Only the short-lived username and
-credential are included in the desktop-signed SDP offer. Their expiry is
+The desktop generates per-device TURN REST credentials using HMAC-SHA1.
+The shared secret is never sent to the phone. The username and credential are
+included in a separate desktop-signed ICE configuration inside the QR payload,
+not in SDP signaling frames. The mobile verifies that detached signature and
+checks that the TURN username is bound to its enrolled device ID. The relay
+authentication message contains only the relay grant and its signature, so
+the relay service does not receive TURN credentials. Credential expiry is
 aligned to the active session lifetime plus a five-minute grace period.
-Never put static TURN usernames/passwords in the QR code, mobile source, or
-repository.
+
+The QR is displayed only after explicit desktop authorization and is intended
+for the selected already-paired phone. Protect it from unauthorized capture.
+Never put static TURN usernames/passwords or the TURN shared secret in the
+mobile source or repository.
 
 ## Current limitations
 
