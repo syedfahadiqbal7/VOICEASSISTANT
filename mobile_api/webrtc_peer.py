@@ -424,8 +424,14 @@ class DesktopWebRtcSession:
                     "type": "remote.response", "response": response,
                 }, separators=(",", ":"), ensure_ascii=False)
                 if len(frame.encode("utf-8")) > _MAX_CHANNEL_MESSAGE_BYTES:
+                    frame = json.dumps({
+                        "type": "remote.response",
+                        "response": {
+                            "type": "error",
+                            "message": "Remote response exceeds the secure transport size limit",
+                        },
+                    }, separators=(",", ":"))
                     self._status("remote_response_rejected")
-                    return
                 channel.send(frame)
 
             await adapter.run(
@@ -442,6 +448,9 @@ class DesktopWebRtcSession:
                 self._remote_session_store.revoke_session(challenge["session_id"])
             self._remote_auth_completed = False
             self._status("remote_session_ended")
+            # A bridge failure is terminal for this peer: do not leave the
+            # mobile UI believing an authorized command channel is still live.
+            self._stop.set()
 
     def close(self, timeout: float = 10.0) -> None:
         self._stop.set()
