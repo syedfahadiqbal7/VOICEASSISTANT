@@ -19,6 +19,7 @@ _ID = re.compile(r"^[0-9a-f]{32}$")
 _B64URL = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _MIN_TTL_SECONDS = 60
 _MAX_TTL_SECONDS = 900
+_MAX_SESSION_TTL_SECONDS = 8 * 60 * 60
 
 
 class RelayGrantError(ValueError):
@@ -68,6 +69,7 @@ def create_relay_qr_payload(
     identity_store,
     device_registry,
     ttl_seconds: int = 300,
+    session_ttl_seconds: int = 4 * 60 * 60,
     now_ms: int | None = None,
 ) -> dict[str, Any]:
     """Create a signed grant binding the desktop, enrolled mobile key and relay."""
@@ -77,6 +79,13 @@ def create_relay_qr_payload(
         raise RelayGrantError("Relay audience must contain 1–128 characters")
     if type(ttl_seconds) is not int or not _MIN_TTL_SECONDS <= ttl_seconds <= _MAX_TTL_SECONDS:
         raise RelayGrantError("Relay grant lifetime must be between 60 and 900 seconds")
+
+    if (
+        type(session_ttl_seconds) is not int
+        or session_ttl_seconds <= ttl_seconds
+        or session_ttl_seconds > _MAX_SESSION_TTL_SECONDS
+    ):
+        raise RelayGrantError("Relay session lifetime must exceed QR lifetime and not exceed 8 hours")
 
     endpoint = _validate_relay_url(relay_url)
     desktop = identity_store.status()
@@ -112,6 +121,7 @@ def create_relay_qr_payload(
         "mobile_public_key": mobile["public_key"],
         "issued_at_ms": now,
         "expires_at_ms": now + ttl_seconds * 1000,
+        "session_expires_at_ms": now + session_ttl_seconds * 1000,
     }
     try:
         signature = identity_store.sign(canonical_json(grant))
