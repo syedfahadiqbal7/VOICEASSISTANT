@@ -71,6 +71,7 @@ def _transport():
         device_registry=registry,
         desktop_id=identity.identity_id,
         mobile_id=registry.device_id,
+        expected_mobile_public_key=registry.public_key,
         session_id="c" * 32,
         send_text=sent.append,
     )
@@ -87,6 +88,21 @@ def test_desktop_sends_signed_envelope_with_bound_peer_and_session():
     assert envelope["session_id"] == "c" * 32
     assert envelope["sequence"] == 1
     assert len(envelope["signature"]) == 86
+
+
+def test_desktop_rejects_registry_key_changed_after_grant_creation():
+    identity = Identity()
+    registry = Registry()
+    with pytest.raises(RelaySignalingTransportError, match="key bound by this grant"):
+        DesktopRelaySignalingTransport(
+            identity_store=identity,
+            device_registry=registry,
+            desktop_id=identity.identity_id,
+            mobile_id=registry.device_id,
+            expected_mobile_public_key="Z" * 43,
+            session_id="c" * 32,
+            send_text=lambda _value: None,
+        )
 
 
 def test_desktop_rejects_non_signaling_message_type():
@@ -154,6 +170,7 @@ def test_desktop_rejects_unknown_mobile_and_oversized_or_malformed_frames():
             device_registry=registry,
             desktop_id=identity.identity_id,
             mobile_id="d" * 32,
+            expected_mobile_public_key=registry.public_key,
             session_id="c" * 32,
             send_text=lambda _value: None,
         )
