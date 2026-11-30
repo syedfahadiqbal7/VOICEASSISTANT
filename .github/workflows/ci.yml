@@ -10,7 +10,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, feature/webrtc-peer-connection]
   workflow_dispatch:
 
 permissions:
