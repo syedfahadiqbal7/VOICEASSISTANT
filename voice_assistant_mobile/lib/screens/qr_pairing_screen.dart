@@ -126,6 +126,7 @@ class _QrPairingScreenState extends State<QrPairingScreen> {
         MobileWebRtcSession.active = webrtc;
         try {
           await webrtc.start();
+          service.attachWebRtcSession(webrtc);
         } catch (_) {
           await MobileWebRtcSession.disconnectActive();
           rethrow;
@@ -134,7 +135,7 @@ class _QrPairingScreenState extends State<QrPairingScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
-                'Secure relay connected. WebRTC negotiation started; remote commands and screen control remain disabled.',
+                'Secure relay connected. Establishing encrypted remote command channel...',
               ),
               duration: Duration(seconds: 6),
             ),
