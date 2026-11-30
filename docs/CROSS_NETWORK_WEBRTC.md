@@ -85,3 +85,12 @@ repository.
 - The implementation has not yet passed real cellular/CGNAT acceptance tests.
 - Production deployment still requires a hardened TURN host, TLS validation,
   rate/abuse controls, monitoring, and security review.
+
+## Future command-channel requirement
+
+Any later remote-control DataChannel must be authorized through the existing
+`RemoteSessionStore` ticket flow and the same device principal, RBAC, approval,
+policy, and audit checks used by the existing mobile API. The four-hour relay
+transport grant is not a command authorization ticket. Do not dispatch raw
+DataChannel messages to command handlers; establish a separate authenticated
+request envelope and explicit approval path first.
