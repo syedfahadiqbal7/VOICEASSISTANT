@@ -38,6 +38,24 @@ def test_ice_server_validation_requires_ephemeral_device_bound_turn_credentials(
         _validate_ice_servers([{"urls": "https://stun.example.net"}], device_id)
 
 
+def test_desktop_peer_rejects_misbound_signaling_before_enqueue():
+    desktop = DesktopWebRtcSession(
+        outbound_signaling=queue.Queue(maxsize=2),
+        desktop_id="d" * 32,
+        mobile_device_id="a" * 32,
+        session_id="e" * 32,
+        ice_servers=[],
+    )
+    with pytest.raises(WebRtcPeerError, match="misbound"):
+        desktop.handle_signaling({
+            "sender_id": "f" * 32,
+            "recipient_id": "d" * 32,
+            "session_id": "e" * 32,
+            "message_type": "sdp.answer",
+            "payload": {"type": "answer", "sdp": "v=0"},
+        })
+
+
 def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel():
     async def scenario():
         from aiortc import RTCPeerConnection, RTCSessionDescription
@@ -46,7 +64,9 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel():
         statuses = []
         desktop = DesktopWebRtcSession(
             outbound_signaling=outbound,
+            desktop_id="d" * 32,
             mobile_device_id="a" * 32,
+            session_id="e" * 32,
             ice_servers=[],
             on_status=statuses.append,
         )
@@ -87,6 +107,9 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel():
             assert mobile.localDescription is not None
             assert "a=candidate:" in mobile.localDescription.sdp
             desktop.handle_signaling({
+                "sender_id": "a" * 32,
+                "recipient_id": "d" * 32,
+                "session_id": "e" * 32,
                 "message_type": "sdp.answer",
                 "payload": {
                     "type": mobile.localDescription.type,
