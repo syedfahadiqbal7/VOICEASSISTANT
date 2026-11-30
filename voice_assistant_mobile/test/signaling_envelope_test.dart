@@ -196,4 +196,35 @@ void main() {
     );
   });
 
+  test('shorter later TTL does not expire the sender sequence watermark early', () {
+    final guard = SignalingReplayGuard();
+    guard.accept(
+      sessionId: 'c' * 32,
+      senderId: 'a' * 32,
+      sequence: 2,
+      messageId: '1' * 32,
+      expiresAtMs: 5000,
+      nowMs: 1000,
+    );
+    guard.accept(
+      sessionId: 'c' * 32,
+      senderId: 'a' * 32,
+      sequence: 3,
+      messageId: '2' * 32,
+      expiresAtMs: 3000,
+      nowMs: 1000,
+    );
+    expect(
+      () => guard.accept(
+        sessionId: 'c' * 32,
+        senderId: 'a' * 32,
+        sequence: 1,
+        messageId: '3' * 32,
+        expiresAtMs: 6000,
+        nowMs: 3500,
+      ),
+      throwsA(isA<SignalingEnvelopeException>()),
+    );
+  });
+
 }
