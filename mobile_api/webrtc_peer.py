@@ -8,7 +8,9 @@ from __future__ import annotations
 import asyncio
 import json
 import queue
+import re
 import threading
+import time
 from typing import Any, Callable
 
 _DATA_CHANNEL_LABEL = "voiceassistant.transport.v1"
@@ -20,9 +22,13 @@ class WebRtcPeerError(RuntimeError):
     """The desktop WebRTC peer could not be safely created or negotiated."""
 
 
-def _validate_ice_servers(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list) or len(value) > 8:
-        raise WebRtcPeerError("ICE server configuration is invalid")
+def _validate_ice_servers(value: Any, mobile_device_id: str) -> list[dict[str, Any]]:
+    if (
+        not isinstance(mobile_device_id, str)
+        or not re.fullmatch(r"[0-9a-f]{32}", mobile_device_id)
+        or not isinstance(value, list) or len(value) > 8
+    ):
+        raise WebRtcPeerError("ICE server configuration or mobile identity is invalid")
     result: list[dict[str, Any]] = []
     for item in value:
         if not isinstance(item, dict) or set(item) - {"urls", "username", "credential"}:
@@ -43,10 +49,17 @@ def _validate_ice_servers(value: Any) -> list[dict[str, Any]]:
         if any(url.lower().startswith(("turn:", "turns:")) for url in urls):
             username, credential = item.get("username"), item.get("credential")
             if (
-                not isinstance(username, str) or not username or len(username) > 256
-                or not isinstance(credential, str) or not credential or len(credential) > 512
+                not isinstance(username, str) or not isinstance(credential, str)
+                or not credential or len(credential) > 512
             ):
                 raise WebRtcPeerError("TURN server requires bounded ephemeral credentials")
+            match = re.fullmatch(r"([0-9]{10}):([0-9a-f]{32})", username)
+            if (
+                match is None or match.group(2) != mobile_device_id
+                or int(match.group(1)) <= int(time.time())
+                or int(match.group(1)) > int(time.time()) + 8 * 60 * 60 + 300
+            ):
+                raise WebRtcPeerError("TURN credentials are not ephemeral and bound to this mobile device")
             normalized.update({"username": username, "credential": credential})
         elif "username" in item or "credential" in item:
             raise WebRtcPeerError("STUN entries must not contain credentials")
@@ -65,11 +78,13 @@ class DesktopWebRtcSession:
         self,
         *,
         outbound_signaling: queue.Queue,
+        mobile_device_id: str,
         ice_servers: list[dict[str, Any]] | None = None,
         on_status: Callable[[str], None] | None = None,
     ) -> None:
         self._outbound = outbound_signaling
-        self._ice_servers = _validate_ice_servers(ice_servers or [])
+        self._mobile_device_id = mobile_device_id
+        self._ice_servers = _validate_ice_servers(ice_servers or [], mobile_device_id)
         self._on_status = on_status
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
