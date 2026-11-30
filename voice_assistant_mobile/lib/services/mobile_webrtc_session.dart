@@ -314,6 +314,7 @@ class MobileWebRtcSession {
             expiry > (_remoteAuthExpiryMs ?? 0) + 600000) {
           _status('remote_auth_rejected');
         } else {
+          _remoteAuthExpiryMs = expiry;
           _remoteAuthReady = true;
           _status('remote_auth_ready');
         }
