@@ -151,7 +151,7 @@ def create_relay_qr_payload(
         raise RelayGrantError("Desktop identity returned an invalid Ed25519 signature")
 
     fingerprint = hashlib.sha256(desktop_key).hexdigest()
-    return {
+    payload = {
         "type": "voiceassistant_relay_session",
         "version": 1,
         "relay_url": endpoint,
@@ -171,3 +171,6 @@ def create_relay_qr_payload(
             "fingerprint_sha256": hashlib.sha256(mobile_key).hexdigest(),
         },
     }
+    if len(canonical_json(payload)) > 16 * 1024:
+        raise RelayGrantError("Relay QR payload exceeds its 16 KiB size limit")
+    return payload
