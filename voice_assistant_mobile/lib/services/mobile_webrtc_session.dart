@@ -283,7 +283,18 @@ class MobileWebRtcSession {
     }
 
     _channel = channel;
-    channel.onDataChannelState = (state) => _status('data_channel_$state');
+    channel.onDataChannelState = (state) {
+      _status('data_channel_$state');
+      if (state == RTCDataChannelState.RTCDataChannelClosed) {
+        _remoteAuthReady = false;
+        if (!_commandReady.isCompleted) {
+          _commandReady.completeError(
+            const MobileRelayException('Remote command channel closed before authorization'),
+          );
+        }
+        if (!_remoteResponses.isClosed) unawaited(_remoteResponses.close());
+      }
+    };
     if (channel.state == RTCDataChannelState.RTCDataChannelOpen) {
       _status('data_channel_open');
     }
