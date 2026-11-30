@@ -123,7 +123,12 @@ class _QrPairingScreenState extends State<QrPairingScreen> {
           },
         );
         MobileWebRtcSession.active = webrtc;
-        await webrtc.start();
+        try {
+          await webrtc.start();
+        } catch (_) {
+          await MobileWebRtcSession.disconnectActive();
+          rethrow;
+        }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
