@@ -3,7 +3,7 @@ import 'package:voice_assistant_mobile/services/mobile_webrtc_session.dart';
 import 'package:voice_assistant_mobile/services/mobile_relay_client.dart';
 
 void main() {
-  const mobileId = 'c' * 32;
+  const mobileId = 'cccccccccccccccccccccccccccccccc';
 
   group('Mobile WebRTC ICE configuration', () {
     test('accepts STUN and per-device expiring TURN credentials', () {
@@ -51,7 +51,7 @@ void main() {
         () => MobileWebRtcSession.validateIceServers(
           [{
             'urls': 'turn:turn.example.net:3478',
-            'username': '$expiry:${'d' * 32}',
+            'username': '$expiry:dddddddddddddddddddddddddddddddd',
             'credential': 'short-lived',
           }],
           expectedMobileId: mobileId,
