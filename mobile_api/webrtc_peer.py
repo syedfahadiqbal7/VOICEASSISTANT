@@ -109,7 +109,17 @@ class DesktopWebRtcSession:
             "sdp.answer", "ice.complete",
         }:
             raise WebRtcPeerError("Unsupported or unverified WebRTC signaling message")
-        self._loop.call_soon_threadsafe(self._incoming.put_nowait, envelope)
+        self._loop.call_soon_threadsafe(self._enqueue_incoming, envelope)
+
+    def _enqueue_incoming(self, envelope: dict[str, Any]) -> None:
+        if self._incoming is None:
+            self._status("signaling_not_ready")
+            return
+        try:
+            self._incoming.put_nowait(envelope)
+        except asyncio.QueueFull:
+            self._status("signaling_queue_full")
+            self._stop.set()
 
     def _thread_main(self) -> None:
         loop = asyncio.new_event_loop()
