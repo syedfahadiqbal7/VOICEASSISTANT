@@ -281,6 +281,7 @@ class SignalingReplayGuard {
   final Map<String, int> _highestSequence = {};
   final Map<String, int> _sequenceExpiry = {};
   final Map<String, int> _messageExpiry = {};
+  final Map<String, int> _senderExpiry = {};
 
   void accept({
     required String sessionId,
@@ -292,6 +293,11 @@ class SignalingReplayGuard {
   }) {
     _sequenceExpiry.removeWhere((key, expiry) => expiry <= nowMs);
     _messageExpiry.removeWhere((key, expiry) => expiry <= nowMs);
+    _senderExpiry.removeWhere((key, expiry) {
+      if (expiry > nowMs) return false;
+      _highestSequence.remove(key);
+      return true;
+    });
     final senderKey = '$sessionId:$senderId';
     final sequenceKey = '$senderKey:$sequence';
     final messageKey = '$senderKey:$messageId';
@@ -307,6 +313,7 @@ class SignalingReplayGuard {
       throw const SignalingEnvelopeException('Signaling replay-protection capacity reached');
     }
     _highestSequence[senderKey] = sequence;
+    _senderExpiry[senderKey] = expiresAtMs;
     _sequenceExpiry[sequenceKey] = expiresAtMs;
     _messageExpiry[messageKey] = expiresAtMs;
   }
