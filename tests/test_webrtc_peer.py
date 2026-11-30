@@ -59,7 +59,7 @@ def test_desktop_peer_rejects_misbound_signaling_before_enqueue():
 def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
     async def scenario():
         import aioice.ice
-        from aiortc import RTCPeerConnection, RTCSessionDescription
+        from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 
         # Keep the in-process smoke test deterministic on hosted Windows runners.
         monkeypatch.setattr(
@@ -78,7 +78,7 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
             ice_servers=[],
             on_status=statuses.append,
         )
-        mobile = RTCPeerConnection()
+        mobile = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
         channel_open = asyncio.Event()
         pong_received = asyncio.Event()
         mobile_channel = None
