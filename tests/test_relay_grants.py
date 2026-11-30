@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -172,10 +173,14 @@ def test_signs_device_bound_ephemeral_ice_configuration():
     registry = FakeRegistry()
     now_seconds = 1_800_000_000
     secret = "t" * 48
+    username = f"{now_seconds + 4 * 60 * 60 + 300}:{registry.device_id}"
+    credential = base64.b64encode(
+        hmac.new(secret.encode(), username.encode(), hashlib.sha1).digest()
+    ).decode("ascii")
     ice_servers = [{
         "urls": ["turn:turn.example.net:3478"],
-        "username": f"{now_seconds + 4 * 60 * 60 + 300}:{registry.device_id}",
-        "credential": "opaque-credential",
+        "username": username,
+        "credential": credential,
     }]
     payload = create_relay_qr_payload(
         device_id=registry.device_id,
