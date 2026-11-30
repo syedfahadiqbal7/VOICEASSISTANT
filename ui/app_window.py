@@ -40,6 +40,8 @@ from agent.app_restart import restart_app
 from agent.remote_identity import RemoteIdentityStore
 from mobile_api.relay_grants import create_relay_qr_payload
 from mobile_api.relay_client import run_desktop_relay_session
+from mobile_api.ice_config import build_ice_server_config
+from mobile_api.webrtc_peer import DesktopWebRtcSession
 
 logger = logging.getLogger("voiceassistant.ui")
 
@@ -639,8 +641,7 @@ class AgenticVoiceAssistant(ctk.CTk):
                 "connecting": "Connecting securely to the WSS relay...",
                 "authenticated_waiting_for_mobile": "Desktop authenticated. Scan this QR with the paired phone within 2 minutes.",
                 "peer_authenticated": (
-                    "Both devices authenticated with the relay. The signaling path is ready; "
-                    "WebRTC remote-control transport is not enabled yet."
+                    "Both devices authenticated. Negotiating a direct WebRTC connection..."
                 ),
                 "stopped": "Relay session stopped.",
                 "grant_expired": "Relay grant expired. Create a fresh QR to reconnect.",
@@ -663,21 +664,35 @@ class AgenticVoiceAssistant(ctk.CTk):
                 self._post_ui(apply_status)
 
             def relay_worker():
+                peer = None
                 try:
+                    outbound_signaling = queue.Queue(maxsize=64)
+                    ice_servers = build_ice_server_config(selected["device_id"])
+                    peer = DesktopWebRtcSession(
+                        outbound_signaling=outbound_signaling,
+                        ice_servers=ice_servers,
+                        on_status=lambda value: report_status("webrtc:" + value),
+                    )
+                    peer.start()
                     run_desktop_relay_session(
                         payload,
                         identity_store=identity_store,
                         stop_event=stop_event,
                         on_status=report_status,
+                        on_frame=peer.handle_signaling,
                         device_registry=mobile_devices,
+                        outbound_signaling=outbound_signaling,
                         peer_wait_timeout=120,
                     )
                 except Exception as error:
                     logger.exception(
-                        "Desktop relay session failed",
+                        "Desktop relay/WebRTC session failed",
                         extra={"event": "mobile.relay_session_failed"},
                     )
                     report_status("error: " + str(error))
+                finally:
+                    if peer is not None:
+                        peer.close()
 
             self._relay_thread = threading.Thread(
                 target=relay_worker,
