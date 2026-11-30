@@ -248,7 +248,6 @@ class DesktopWebRtcSession:
         self._queue_signaling("sdp.offer", {
             "type": local.type,
             "sdp": local.sdp,
-            "ice_servers": self._ice_servers,
         })
         self._ready.set()
         self._status("offer_sent")
