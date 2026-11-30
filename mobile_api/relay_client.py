@@ -67,6 +67,13 @@ def _relay_socket_url(relay_url: Any, session_id: Any) -> str:
 
 
 def _validate_payload(payload: Any, identity_store) -> tuple[dict[str, Any], str, str]:
+    try:
+        if len(canonical_json(payload)) > 16 * 1024:
+            raise RelayClientError("Relay QR payload exceeds its 16 KiB size limit")
+    except RelayClientError:
+        raise
+    except Exception as error:
+        raise RelayClientError("Relay QR payload is not canonical JSON") from error
     required = {
         "type", "version", "relay_url", "grant", "grant_signature",
         "ice_servers", "ice_config_signature",
