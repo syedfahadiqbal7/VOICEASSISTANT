@@ -164,4 +164,36 @@ void main() {
     );
   });
 
+
+  test('replay guard enforces monotonic sequences and expires idle sender state', () {
+    final guard = SignalingReplayGuard();
+    guard.accept(
+      sessionId: 'c' * 32,
+      senderId: 'a' * 32,
+      sequence: 2,
+      messageId: '1' * 32,
+      expiresAtMs: 2000,
+      nowMs: 1000,
+    );
+    expect(
+      () => guard.accept(
+        sessionId: 'c' * 32,
+        senderId: 'a' * 32,
+        sequence: 1,
+        messageId: '2' * 32,
+        expiresAtMs: 3000,
+        nowMs: 1000,
+      ),
+      throwsA(isA<SignalingEnvelopeException>()),
+    );
+    guard.accept(
+      sessionId: 'c' * 32,
+      senderId: 'a' * 32,
+      sequence: 1,
+      messageId: '3' * 32,
+      expiresAtMs: 3000,
+      nowMs: 2000,
+    );
+  });
+
 }
