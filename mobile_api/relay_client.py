@@ -251,6 +251,7 @@ def run_desktop_relay_session(
                         device_registry=device_registry,
                         desktop_id=grant["desktop_id"],
                         mobile_id=grant["mobile_id"],
+                        expected_mobile_public_key=grant["mobile_public_key"],
                         session_id=grant["session_id"],
                         send_text=socket.send,
                     ) if device_registry is not None else None
