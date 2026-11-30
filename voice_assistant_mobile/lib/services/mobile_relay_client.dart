@@ -236,11 +236,15 @@ class MobileRelayConnection {
     var authSent = false;
     final subscription = channel.stream.listen((dynamic raw) async {
       try {
-        if (raw is! String || utf8.encode(raw).length > 4096) {
-          throw const MobileRelayException('Relay handshake frame is invalid');
+        if (raw is! String) {
+          throw const MobileRelayException('Relay frame must be text');
         }
-        if (utf8.encode(raw).length > _maxRelayFrameBytes) {
+        final frameBytes = utf8.encode(raw).length;
+        if (frameBytes > _maxRelayFrameBytes) {
           throw const MobileRelayException('Relay frame exceeds its byte limit');
+        }
+        if (!ready.isCompleted && frameBytes > 4096) {
+          throw const MobileRelayException('Relay handshake frame exceeds its size limit');
         }
         final frame = jsonDecode(raw);
         if (frame is! Map<String, dynamic>) {
