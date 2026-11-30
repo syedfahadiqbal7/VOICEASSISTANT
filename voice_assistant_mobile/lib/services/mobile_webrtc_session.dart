@@ -110,7 +110,7 @@ class MobileWebRtcSession {
   void _dispatchEnvelope(Map<String, dynamic> envelope) {
     unawaited(_handleEnvelope(envelope).catchError((Object error, StackTrace stack) {
       _status('signaling_error');
-      unawaited(close());
+      unawaited(disconnectActive());
     }));
   }
 
