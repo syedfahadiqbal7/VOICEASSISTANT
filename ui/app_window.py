@@ -677,6 +677,7 @@ class AgenticVoiceAssistant(ctk.CTk):
                     "webrtc:remote_auth_ready": "Phone identity verified. Remote command bridge is not enabled yet.",
                     "webrtc:remote_auth_rejected": "Phone identity verification failed.",
                     "webrtc:remote_auth_challenge_failed": "Could not create a remote authorization challenge.",
+                    "webrtc:remote_auth_delivery_failed": "The phone could not receive the authorization result. The temporary session was revoked.",
                     "webrtc:ice_servers_not_configured": (
                         "No STUN/TURN servers are configured. Direct network paths may work, "
                         "but cross-network NAT traversal is not guaranteed."
