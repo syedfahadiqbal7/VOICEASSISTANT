@@ -122,7 +122,7 @@ void main() {
       expect(
         () => MobileWebRtcSession.encodeRemoteCommand({
           'type': 'user_message',
-          'text': List<String>.filled(5000, 'x').join(),
+          'text': core.List<core.String>.filled(5000, 'x').join(),
         }),
         throwsA(isA<MobileRelayException>()),
       );
