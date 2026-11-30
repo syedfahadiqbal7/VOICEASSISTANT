@@ -100,11 +100,14 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel():
             assert set(offer) == {"type", "sdp"}
             assert offer["type"] == "offer"
             assert "a=candidate:" in offer["sdp"]
-            await mobile.setRemoteDescription(
-                RTCSessionDescription(sdp=offer["sdp"], type="offer")
+            await asyncio.wait_for(
+                mobile.setRemoteDescription(
+                    RTCSessionDescription(sdp=offer["sdp"], type="offer")
+                ),
+                timeout=10,
             )
-            answer = await mobile.createAnswer()
-            await mobile.setLocalDescription(answer)
+            answer = await asyncio.wait_for(mobile.createAnswer(), timeout=10)
+            await asyncio.wait_for(mobile.setLocalDescription(answer), timeout=20)
             assert mobile.localDescription is not None
             assert "a=candidate:" in mobile.localDescription.sdp
             desktop.handle_signaling({
@@ -127,6 +130,6 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel():
             assert "data_channel_open" in statuses
         finally:
             desktop.close()
-            await mobile.close()
+            await asyncio.wait_for(mobile.close(), timeout=5)
 
     asyncio.run(scenario())
