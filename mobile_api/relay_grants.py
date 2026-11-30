@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from mobile_api.signaling import canonical_json
+from mobile_api.webrtc_peer import WebRtcPeerError, _validate_ice_servers
 
 _ID = re.compile(r"^[0-9a-f]{32}$")
 _B64URL = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -70,6 +71,7 @@ def create_relay_qr_payload(
     device_registry,
     ttl_seconds: int = 300,
     session_ttl_seconds: int = 4 * 60 * 60,
+    ice_servers: list[dict[str, Any]] | None = None,
     now_ms: int | None = None,
 ) -> dict[str, Any]:
     """Create a signed grant binding the desktop, enrolled mobile key and relay."""
@@ -124,6 +126,24 @@ def create_relay_qr_payload(
         "session_expires_at_ms": now + session_ttl_seconds * 1000,
     }
     try:
+        normalized_ice_servers = _validate_ice_servers(ice_servers or [], device_id)
+    except WebRtcPeerError as error:
+        raise RelayGrantError(str(error)) from error
+    ice_config = {
+        "protocol_version": 1,
+        "session_id": grant["session_id"],
+        "mobile_id": device_id,
+        "session_expires_at_ms": grant["session_expires_at_ms"],
+        "ice_servers": normalized_ice_servers,
+    }
+    try:
+        ice_config_signature = identity_store.sign(canonical_json(ice_config))
+    except Exception as error:
+        raise RelayGrantError("Desktop identity could not sign the ICE configuration") from error
+    if not isinstance(ice_config_signature, bytes) or len(ice_config_signature) != 64:
+        raise RelayGrantError("Desktop identity returned an invalid ICE configuration signature")
+
+    try:
         signature = identity_store.sign(canonical_json(grant))
     except Exception as error:
         raise RelayGrantError("Desktop identity could not sign the relay grant") from error
@@ -137,6 +157,8 @@ def create_relay_qr_payload(
         "relay_url": endpoint,
         "grant": grant,
         "grant_signature": base64.urlsafe_b64encode(signature).decode("ascii").rstrip("="),
+        "ice_servers": normalized_ice_servers,
+        "ice_config_signature": base64.urlsafe_b64encode(ice_config_signature).decode("ascii").rstrip("="),
         "desktop_identity": {
             "identity_id": desktop_id,
             "algorithm": "Ed25519",
