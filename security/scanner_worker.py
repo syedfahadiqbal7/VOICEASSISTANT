@@ -160,11 +160,19 @@ class DockerScannerWorker:
         reader.start()
         deadline = time.monotonic() + self.timeout_seconds
         while True:
-            if authorization_check is not None and not authorization_check():
-                process.kill()
-                process.wait()
-                reader.join(timeout=5)
-                raise ScannerExecutionError("Authorization was revoked during scan execution")
+            if authorization_check is not None:
+                try:
+                    authorized = authorization_check()
+                except Exception as error:
+                    process.kill()
+                    process.wait()
+                    reader.join(timeout=5)
+                    raise ScannerExecutionError("Authorization revalidation failed; scan terminated") from error
+                if not authorized:
+                    process.kill()
+                    process.wait()
+                    reader.join(timeout=5)
+                    raise ScannerExecutionError("Authorization was revoked during scan execution")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 process.kill()

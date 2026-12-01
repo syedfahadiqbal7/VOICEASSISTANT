@@ -144,6 +144,48 @@ def test_evidence_is_encrypted_and_workspace_scoped(tmp_path, monkeypatch):
         store.read("workspace-b", "job-001")
 
 
+def test_workspace_viewer_can_read_job_and_evidence_only_inside_own_workspace(tmp_path, monkeypatch):
+    plane, store, admin, operator, approver, repo = setup_plane(tmp_path, monkeypatch)
+    viewer = principal("viewer-1")
+    plane.add_member(admin, "workspace-a", viewer, "security_viewer")
+    scope = make_scope(repo)
+    approval = approve_scope(plane, operator, approver, scope)
+    plane.create_engagement(operator, scope, approval)
+    job_id = plane.submit_scan(operator, workspace_id="workspace-a", engagement_id="eng-001",
+                               approval_id=approval, scan_type="static_code",
+                               scanner="semgrep", target=str(repo))
+    assert plane.get_job(viewer, "workspace-a", job_id)["status"] == "queued"
+    assert plane.list_jobs(viewer, "workspace-a")[0]["job_id"] == job_id
+    with pytest.raises(AuthorizationDenied):
+        plane.get_job(principal("outsider"), "workspace-a", job_id)
+
+    evidence = EvidenceStore(tmp_path / "evidence")
+    evidence.save("workspace-a", job_id, ScannerResult(
+        "semgrep", 0, "d" * 64,
+        ({"scanner": "semgrep", "rule_id": "test.rule", "severity": "HIGH",
+          "file": "src/app.py", "line": 8, "title": "Test finding"},),
+    ))
+    class FakeVerifier:
+        def verify(self, token):
+            if token != "viewer-token":
+                raise IdentityError("invalid token")
+            return viewer
+        def verify_worker(self, token, client_id):
+            raise IdentityError("not a worker")
+    app = FastAPI()
+    app.include_router(create_security_router(
+        verifier=FakeVerifier(), control_plane=plane, worker_client_id="worker-client",
+        evidence_store=evidence,
+    ))
+    client = TestClient(app, base_url="https://testserver")
+    response = client.get(
+        f"/security/workspaces/workspace-a/scans/{job_id}/evidence",
+        headers={"Authorization": "Bearer viewer-token"},
+    )
+    assert response.status_code == 200
+    assert response.json()["findings"][0]["rule_id"] == "test.rule"
+
+
 def test_unauthorized_scanner_and_wrong_scan_type_are_rejected(tmp_path, monkeypatch):
     plane, store, admin, operator, approver, repo = setup_plane(tmp_path, monkeypatch)
     scope = make_scope(repo)

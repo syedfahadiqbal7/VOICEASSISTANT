@@ -28,6 +28,8 @@ _ROLE_GRANTS = {
     "security_operator": frozenset({"security_operator", "security_workspace_owner"}),
     "security_approver": frozenset({"security_approver", "security_workspace_owner"}),
     "security_workspace_owner": frozenset({"security_workspace_owner"}),
+    "security_viewer": frozenset({"workspace_viewer", "security_viewer", "security_operator",
+                                  "security_approver", "security_workspace_owner"}),
 }
 _ALLOWED_MEMBER_ROLES = frozenset({"workspace_viewer", "security_viewer", "security_operator", "security_approver"})
 _SCANNER_TYPES = {"semgrep": "static_code", "gitleaks": "secret_scan", "trivy": "dependency_scan"}
@@ -349,6 +351,39 @@ class SecurityControlPlane:
             }
             self._event(data, "scan_job_admitted", principal.subject, job_id, scanner)
             return job_id
+
+    def list_jobs(self, principal: HumanPrincipal, workspace_id: str, limit: int = 50) -> list[dict]:
+        self._human_subject(principal)
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("Job list limit must be between 1 and 200")
+        with self._state.locked() as data:
+            workspace = data["workspaces"].get(workspace_id)
+            if not workspace:
+                raise AdmissionDenied("Workspace does not exist")
+            self._require(workspace, principal, "security_viewer")
+            visible = []
+            for job in data["jobs"].values():
+                if job.get("workspace_id") == workspace_id:
+                    visible.append({key: job[key] for key in (
+                        "job_id", "engagement_id", "scan_type", "scanner", "status",
+                        "submitted_at", "started_at", "finished_at", "evidence_digest",
+                    ) if key in job})
+            return visible[-limit:]
+
+    def get_job(self, principal: HumanPrincipal, workspace_id: str, job_id: str) -> dict:
+        self._human_subject(principal)
+        with self._state.locked() as data:
+            workspace = data["workspaces"].get(workspace_id)
+            if not workspace:
+                raise AdmissionDenied("Workspace does not exist")
+            self._require(workspace, principal, "security_viewer")
+            job = data["jobs"].get(job_id)
+            if not job or job.get("workspace_id") != workspace_id:
+                raise AdmissionDenied("Scan job was not found in this workspace")
+            return {key: job[key] for key in (
+                "job_id", "engagement_id", "scan_type", "scanner", "status",
+                "submitted_at", "started_at", "finished_at", "evidence_digest",
+            ) if key in job}
 
     def queued_jobs(self, principal: WorkerPrincipal, limit: int = 20) -> list[dict]:
         worker = self._worker_subject(principal)

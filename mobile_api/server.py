@@ -67,15 +67,20 @@ if os.getenv("VOICEASSISTANT_SECURITY_ENABLED", "").strip().lower() == "true":
     _security_verifier = KeycloakOIDCVerifier(OIDCSettings(
         issuer=_security_issuer, audience=_security_audience, client_id=_security_client_id,
     ))
+    from security.evidence_store import EvidenceStore
+
     _security_engagements = SecurityEngagementStore(os.getenv(
         "VOICEASSISTANT_SECURITY_ENGAGEMENT_STORE", str(_security_data_dir / "engagements.json")
     ))
     _security_control_plane = SecurityControlPlane(os.getenv(
         "VOICEASSISTANT_SECURITY_CONTROL_STORE", str(_security_data_dir / "control-plane.json")
     ), _security_engagements)
+    _security_evidence_store = EvidenceStore(os.getenv(
+        "VOICEASSISTANT_SECURITY_EVIDENCE_DIR", str(_security_data_dir / "evidence")
+    ))
     app.include_router(create_security_router(
         verifier=_security_verifier, control_plane=_security_control_plane,
-        worker_client_id=_security_worker_client_id,
+        worker_client_id=_security_worker_client_id, evidence_store=_security_evidence_store,
     ))
 
 app.add_middleware(

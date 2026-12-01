@@ -43,6 +43,7 @@ The API exposes these OIDC-protected routes:
 - `POST /security/approvals`, `POST /security/approvals/{id}/approve`, `POST /security/approvals/{id}/reject` — two-person, scope-fingerprint-bound approvals.
 - `POST /security/engagements` and `POST /security/workspaces/{workspace}/engagements/{id}/revoke`.
 - `POST /security/scans` — admits only approved repository scans for Semgrep, Gitleaks or Trivy.
+- `GET /security/workspaces/{id}/scans`, `GET /security/workspaces/{id}/scans/{job}` and `GET /security/workspaces/{id}/scans/{job}/evidence` — workspace-member-only job status and normalized findings.
 - `GET /security/worker/jobs/queued`, `POST /security/worker/jobs/{id}/claim`, `POST /security/worker/jobs/{id}/complete` — service-account-only worker endpoints.
 
 Enable the API by setting `VOICEASSISTANT_SECURITY_ENABLED=true` plus the OIDC and encrypted-store variables above, then restart the API. Without this explicit flag the Security routes are not mounted.
@@ -55,7 +56,7 @@ On the dedicated Docker worker host, configure:
 - `VOICEASSISTANT_SECURITY_DATA_DIR` pointing to the same encrypted engagement/control-store location, with the same data-protection key access as the API.
 - `VOICEASSISTANT_SECURITY_EVIDENCE_DIR`, `VOICEASSISTANT_SEMGREP_IMAGE`, `VOICEASSISTANT_GITLEAKS_IMAGE`, `VOICEASSISTANT_TRIVY_IMAGE`, `VOICEASSISTANT_SCANNER_RULES_DIR` and `VOICEASSISTANT_TRIVY_CACHE_DIR`.
 
-Preload the digest-pinned images before disconnecting the scanner host from outbound network access. Populate and review local rules and the Trivy database. Start the service with `python security_worker_cli.py`. The worker obtains short-lived Keycloak client-credentials tokens, verifies the dedicated service-account identity, polls only queued job IDs, rechecks authorization during execution and kills a running container when approval is revoked. Run it under a dedicated OS account with access only to the scanner source roots and its own evidence directory.
+Preload the digest-pinned images before disconnecting the scanner host from outbound network access. Populate and review local rules and the Trivy database. Start the service with `python security_worker_cli.py`. The worker obtains short-lived Keycloak client-credentials tokens, verifies the dedicated service-account identity, polls only queued job IDs, rechecks authorization during execution and kills a running container when approval is revoked. The API accepts human access tokens only from the `voiceassistant-mobile` authorized party by default; change the verifier configuration deliberately if another interactive OIDC client is introduced. Run it under a dedicated OS account with access only to the scanner source roots and its own evidence directory.
 
 ## Scanner worker configuration
 

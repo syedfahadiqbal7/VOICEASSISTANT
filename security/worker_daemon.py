@@ -77,8 +77,12 @@ def build_worker_from_environment() -> tuple[SecurityScanWorkerService, Keycloak
         issuer, worker_client, os.environ["VOICEASSISTANT_OIDC_WORKER_CLIENT_SECRET"]
     )
     data_dir = os.environ["VOICEASSISTANT_SECURITY_DATA_DIR"]
-    engagement_store = SecurityEngagementStore(os.path.join(data_dir, "engagements.json"))
-    control = SecurityControlPlane(os.path.join(data_dir, "control-plane.json"), engagement_store)
+    engagement_store = SecurityEngagementStore(os.getenv(
+        "VOICEASSISTANT_SECURITY_ENGAGEMENT_STORE", os.path.join(data_dir, "engagements.json")
+    ))
+    control = SecurityControlPlane(os.getenv(
+        "VOICEASSISTANT_SECURITY_CONTROL_STORE", os.path.join(data_dir, "control-plane.json")
+    ), engagement_store)
     images = {
         "semgrep": os.environ["VOICEASSISTANT_SEMGREP_IMAGE"],
         "gitleaks": os.environ["VOICEASSISTANT_GITLEAKS_IMAGE"],
@@ -89,7 +93,9 @@ def build_worker_from_environment() -> tuple[SecurityScanWorkerService, Keycloak
         trivy_cache_dir=os.environ["VOICEASSISTANT_TRIVY_CACHE_DIR"],
         timeout_seconds=int(os.getenv("VOICEASSISTANT_SCANNER_TIMEOUT_SECONDS", "900")),
     )
-    evidence = EvidenceStore(os.environ["VOICEASSISTANT_SECURITY_EVIDENCE_DIR"])
+    evidence = EvidenceStore(os.getenv(
+        "VOICEASSISTANT_SECURITY_EVIDENCE_DIR", os.path.join(data_dir, "evidence")
+    ))
     return SecurityScanWorkerService(control, scanner, evidence), verifier, token_provider
 
 

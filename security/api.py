@@ -5,6 +5,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request
 
 from security.control_plane import AdmissionDenied, AuthorizationDenied, SecurityControlPlane
+from security.evidence_store import EvidenceStore
 from security.oidc_identity import IdentityError, KeycloakOIDCVerifier, WorkerPrincipal
 from security.scan_scope import AuthorizedScanScope
 
@@ -43,7 +44,7 @@ def _scope(payload: dict, subject: str) -> AuthorizedScanScope:
 
 def create_security_router(
     *, verifier: KeycloakOIDCVerifier, control_plane: SecurityControlPlane,
-    worker_client_id: str,
+    worker_client_id: str, evidence_store: EvidenceStore | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/security", tags=["security-workspace"])
 
@@ -159,6 +160,36 @@ def create_security_router(
             return {"job_id": job_id, "status": "queued"}
         except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
             translate(error)
+
+    @router.get("/workspaces/{workspace_id}/scans")
+    async def list_scans(workspace_id: str, request: Request):
+        actor = human(request)
+        try:
+            limit = int(request.query_params.get("limit", "50"))
+            return {"jobs": control_plane.list_jobs(actor, workspace_id, limit)}
+        except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
+            translate(error)
+
+    @router.get("/workspaces/{workspace_id}/scans/{job_id}")
+    async def get_scan(workspace_id: str, job_id: str, request: Request):
+        actor = human(request)
+        try:
+            return control_plane.get_job(actor, workspace_id, job_id)
+        except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
+            translate(error)
+
+    @router.get("/workspaces/{workspace_id}/scans/{job_id}/evidence")
+    async def get_scan_evidence(workspace_id: str, job_id: str, request: Request):
+        actor = human(request)
+        try:
+            control_plane.get_job(actor, workspace_id, job_id)
+            if evidence_store is None:
+                raise HTTPException(status_code=503, detail="Evidence storage is not configured")
+            return evidence_store.read(workspace_id, job_id)
+        except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
+            translate(error)
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail="Scan evidence was not found") from error
 
     @router.get("/worker/jobs/queued")
     async def queued_jobs(request: Request):
