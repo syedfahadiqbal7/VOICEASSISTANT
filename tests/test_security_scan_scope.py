@@ -141,6 +141,14 @@ def test_scope_copies_mutable_collections_and_rejects_invalid_production_flag():
         scope(allow_production="false")
 
 
+def test_repository_validator_rejects_non_string_scan_type(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    policy = scope(tmp_path=root)
+    with pytest.raises(ScopeViolation, match="Scan type"):
+        validate_repository_target(policy, str(root), [], now=NOW)
+
+
 def test_authorized_repository_roots_must_be_directories(tmp_path):
     root_file = tmp_path / "not-a-directory.txt"
     root_file.write_text("x", encoding="utf-8")
