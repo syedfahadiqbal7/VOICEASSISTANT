@@ -99,6 +99,13 @@ mobile source or repository.
   route through this authenticated transport when a relay QR session is active.
   They continue to use the existing direct WebSocket path for legacy pairing.
 - The command bridge does not add screen sharing, audio, or video.
+
+- **Authorization ticket lifetime:** the current desktop-issued command ticket
+  expires after 10 minutes. Automatic ticket renewal is not implemented yet.
+  If a command is sent after expiry, the existing /ws authorization check
+  rejects it and the bridge ends the remote session. Users must establish a
+  new QR session to continue. The four-hour relay grant does not extend this
+  command authorization window.
 - The implementation has not yet passed real cellular/CGNAT acceptance tests.
 - Production deployment still requires a hardened TURN host, TLS validation,
   rate/abuse controls, monitoring, and security review.
