@@ -28,9 +28,9 @@ _B64URL = re.compile(r"^[A-Za-z0-9_-]+$")
 _DEFAULT_CHALLENGE_TTL_SECONDS = 90
 _MIN_CHALLENGE_TTL_SECONDS = 30
 _MAX_CHALLENGE_TTL_SECONDS = 180
-_DEFAULT_SESSION_TTL_SECONDS = 600
+_DEFAULT_SESSION_TTL_SECONDS = 4 * 60 * 60
 _MIN_SESSION_TTL_SECONDS = 60
-_MAX_SESSION_TTL_SECONDS = 900
+_MAX_SESSION_TTL_SECONDS = 8 * 60 * 60
 _MAX_PENDING_CHALLENGES = 256
 _MAX_ACTIVE_SESSIONS = 256
 _MAX_PROOF_CLOCK_SKEW_MS = 30_000
@@ -108,7 +108,7 @@ class RemoteSessionStore:
         if type(session_ttl_seconds) is not int or not (
             _MIN_SESSION_TTL_SECONDS <= session_ttl_seconds <= _MAX_SESSION_TTL_SECONDS
         ):
-            raise RemoteSessionError("Session lifetime must be between 60 and 900 seconds")
+            raise RemoteSessionError("Session lifetime must be between 60 and 28800 seconds")
         try:
             identity = registry.get_device_identity(device_id)
         except Exception as error:
