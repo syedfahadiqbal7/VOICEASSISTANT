@@ -174,7 +174,7 @@ def validate_repository_target(
 ) -> Path:
     """Resolve a repository path and ensure it remains under an approved root."""
     _scope_is_active(scope, now)
-    if scan_type not in scope.allowed_scan_types:
+    if not isinstance(scan_type, str) or scan_type not in scope.allowed_scan_types:
         raise ScopeViolation("Scan type is not authorized for this engagement")
     if not isinstance(target_path, str) or not target_path.strip() or len(target_path) > 4096:
         raise ScopeViolation("Repository target is invalid")
