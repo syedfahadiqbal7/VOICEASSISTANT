@@ -13,6 +13,7 @@ import re
 import subprocess
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -112,6 +113,18 @@ class DockerScannerWorker:
         self.timeout_seconds = max(30, min(int(timeout_seconds), 3600))
         self.max_output_bytes = max(1024, min(int(max_output_bytes), _MAX_OUTPUT))
 
+    def _stop_container(self, container_name: str) -> None:
+        # Killing the Docker CLI alone can leave the daemon-owned container alive.
+        for args in (["stop", "--time", "2", container_name], ["rm", "--force", container_name]):
+            try:
+                subprocess.run(
+                    [self.docker_binary, *args], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    shell=False, timeout=5, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
     def run(self, scanner: str, repository: Path | str, *, authorization_check=None) -> ScannerResult:
         if scanner not in _COMMANDS:
             raise ScannerExecutionError("Scanner is not registered")
@@ -123,8 +136,10 @@ class DockerScannerWorker:
         scanner_args = list(_COMMANDS[scanner])
         if scanner == "gitleaks" and (self.rules_dir / "gitleaks.toml").is_file():
             scanner_args[1:1] = ["--config", "/rules/gitleaks.toml"]
+        container_name = "voiceassistant-security-" + uuid.uuid4().hex
         command = [
-            self.docker_binary, "run", "--rm", "--pull=never", "--network", "none", "--read-only",
+            self.docker_binary, "run", "--rm", "--name", container_name,
+            "--pull=never", "--network", "none", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--pids-limit", "128", "--memory", "2g", "--cpus", "2",
             "--user", "65532:65532",
@@ -164,19 +179,40 @@ class DockerScannerWorker:
                 try:
                     authorized = authorization_check()
                 except Exception as error:
-                    process.kill()
-                    process.wait()
+                    self._stop_container(container_name)
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
                     reader.join(timeout=5)
                     raise ScannerExecutionError("Authorization revalidation failed; scan terminated") from error
                 if not authorized:
-                    process.kill()
-                    process.wait()
+                    self._stop_container(container_name)
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
                     reader.join(timeout=5)
                     raise ScannerExecutionError("Authorization was revoked during scan execution")
+            if overflow.is_set():
+                self._stop_container(container_name)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                reader.join(timeout=5)
+                raise ScannerExecutionError("Scanner output exceeded the configured limit")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                process.kill()
-                process.wait()
+                self._stop_container(container_name)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
                 reader.join(timeout=5)
                 raise ScannerExecutionError("Scanner exceeded its execution time limit")
             try:
@@ -186,10 +222,10 @@ class DockerScannerWorker:
                 continue
         reader.join(timeout=10)
         if reader.is_alive():
+            self._stop_container(container_name)
             process.kill()
+            process.wait()
             raise ScannerExecutionError("Scanner output stream did not close")
-        if overflow.is_set():
-            raise ScannerExecutionError("Scanner output exceeded the configured limit")
         if exit_code not in {0, 1}:
             raise ScannerExecutionError(f"Scanner failed with exit code {exit_code}")
         raw = bytes(output)

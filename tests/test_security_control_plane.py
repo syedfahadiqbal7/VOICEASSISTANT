@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import io
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -365,6 +367,66 @@ def test_semgrep_and_trivy_normalizers_produce_common_finding_shape():
                                           "Severity": "HIGH", "PkgName": "pkg"}]}]
     }).encode())[0]
     assert trivy["rule_id"] == "CVE-2026-0001" and trivy["severity"] == "HIGH"
+
+
+def test_docker_worker_runs_networkless_readonly_container_with_pinned_image(tmp_path, monkeypatch):
+    rules, cache = tmp_path / "rules", tmp_path / "cache"
+    rules.mkdir()
+    cache.mkdir()
+    (rules / "semgrep.yml").write_text("rules: []", encoding="utf-8")
+    images = {name: f"registry.example.test/{name}:stable@sha256:" + "a" * 64
+              for name in ("semgrep", "gitleaks", "trivy")}
+    worker = DockerScannerWorker(images, rules_dir=rules, trivy_cache_dir=cache)
+    captured = {}
+    class Process:
+        def __init__(self):
+            self.stdout = io.BytesIO(b'{"results": []}')
+        def wait(self, timeout=None):
+            return 0
+        def kill(self):
+            raise AssertionError("successful scan must not be killed")
+    def popen(command, **kwargs):
+        captured["command"] = command
+        return Process()
+    monkeypatch.setattr("security.scanner_worker.subprocess.Popen", popen)
+    result = worker.run("semgrep", tmp_path, authorization_check=lambda: True)
+    command = captured["command"]
+    assert result.findings == ()
+    assert "--network" in command and command[command.index("--network") + 1] == "none"
+    assert "--read-only" in command and "--cap-drop" in command and "ALL" in command
+    assert "--pull=never" in command and "--name" in command
+    assert images["semgrep"] in command
+
+
+def test_docker_worker_stops_daemon_container_when_authorization_is_revoked(tmp_path, monkeypatch):
+    rules, cache = tmp_path / "rules", tmp_path / "cache"
+    rules.mkdir()
+    cache.mkdir()
+    (rules / "semgrep.yml").write_text("rules: []", encoding="utf-8")
+    images = {name: f"registry.example.test/{name}:stable@sha256:" + "b" * 64
+              for name in ("semgrep", "gitleaks", "trivy")}
+    worker = DockerScannerWorker(images, rules_dir=rules, trivy_cache_dir=cache)
+    captured, stops = {}, []
+    class Process:
+        def __init__(self):
+            self.stdout = io.BytesIO(b'{"results": []}')
+        def wait(self, timeout=None):
+            return 137
+        def kill(self):
+            return None
+    def popen(command, **kwargs):
+        captured["command"] = command
+        return Process()
+    def run(command, **kwargs):
+        stops.append(command)
+        return subprocess.CompletedProcess(command, 0)
+    monkeypatch.setattr("security.scanner_worker.subprocess.Popen", popen)
+    monkeypatch.setattr("security.scanner_worker.subprocess.run", run)
+    with pytest.raises(ScannerExecutionError, match="revoked"):
+        worker.run("semgrep", tmp_path, authorization_check=lambda: False)
+    name = captured["command"][captured["command"].index("--name") + 1]
+    assert [worker.docker_binary, "stop", "--time", "2", name] in stops
+    assert [worker.docker_binary, "rm", "--force", name] in stops
 
 
 def test_docker_worker_requires_digest_pinned_images_and_offline_assets(tmp_path):
