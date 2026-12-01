@@ -15,6 +15,9 @@ from security.oidc_identity import HumanPrincipal, WorkerPrincipal, IdentityErro
 from security.scan_scope import AuthorizedScanScope
 from security.scanner_worker import DockerScannerWorker, ScannerExecutionError, ScannerResult, normalize_findings
 from security.evidence_store import EvidenceStore
+from security.api import create_security_router
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from security.worker_daemon import KeycloakWorkerTokenProvider
 
 
@@ -204,6 +207,34 @@ def test_oidc_requires_tls_discovery_verified_email_and_known_roles(monkeypatch)
     claims["email_verified"] = False
     with pytest.raises(IdentityError, match="verified human"):
         verifier.verify("signed.jwt")
+
+
+def test_security_http_api_requires_tls_and_verified_bearer_identity(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", "ef" * 32)
+    admin = principal("api-admin", {"platform_admin"})
+    class FakeVerifier:
+        def verify(self, token):
+            if token != "test-human-token":
+                raise IdentityError("bad token")
+            return admin
+        def verify_worker(self, token, client_id):
+            raise IdentityError("not a worker")
+    control = SecurityControlPlane(tmp_path / "api-control.json",
+                                   SecurityEngagementStore(tmp_path / "api-engagements.json"))
+    app = FastAPI()
+    app.include_router(create_security_router(
+        verifier=FakeVerifier(), control_plane=control, worker_client_id="worker-client"
+    ))
+    secure = TestClient(app, base_url="https://testserver")
+    response = secure.post("/security/workspaces",
+                           headers={"Authorization": "Bearer test-human-token"},
+                           json={"workspace_id": "api-workspace", "name": "API Workspace"})
+    assert response.status_code == 200
+    insecure = TestClient(app, base_url="http://testserver")
+    response = insecure.post("/security/workspaces",
+                             headers={"Authorization": "Bearer test-human-token"},
+                             json={"workspace_id": "bad", "name": "No TLS"})
+    assert response.status_code == 400
 
 
 def test_worker_token_provider_uses_client_credentials_and_caches_short_lived_token():

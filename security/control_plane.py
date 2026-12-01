@@ -53,6 +53,16 @@ def _event_hash(event: dict) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _contains_symlink(path: Path) -> bool:
+    absolute = Path(os.path.abspath(str(path)))
+    current = Path(absolute.anchor)
+    for part in absolute.parts[1:]:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 class _EncryptedControlStore:
     """Encrypted state store with an OS-level lock and tamper-evident audit chain."""
 
@@ -63,8 +73,8 @@ class _EncryptedControlStore:
     @contextmanager
     def locked(self) -> Iterator[dict]:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self.path.is_symlink() or self.lock_path.is_symlink():
-            raise AdmissionDenied("Control-plane storage must not be a symbolic link")
+        if _contains_symlink(self.path) or _contains_symlink(self.lock_path):
+            raise AdmissionDenied("Control-plane storage must not contain symbolic links")
         with self.lock_path.open("a+b") as handle:
             handle.seek(0, os.SEEK_END)
             if handle.tell() == 0:
@@ -80,7 +90,7 @@ class _EncryptedControlStore:
             else:
                 raise RuntimeError("Control-plane store requires OS file locking")
             try:
-                if self.path.is_symlink() or self.lock_path.is_symlink():
+                if _contains_symlink(self.path) or _contains_symlink(self.lock_path):
                     raise AdmissionDenied("Control-plane storage path changed to a symbolic link")
                 data = load_json(self.path, default={
                     "version": 1, "workspaces": {}, "approvals": {}, "jobs": {}, "events": []
