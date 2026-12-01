@@ -247,7 +247,7 @@ class DesktopWebRtcSession:
             try:
                 challenge = self._remote_session_store.create_challenge(
                     self._mobile_device_id, self._device_registry,
-                    challenge_ttl_seconds=90, session_ttl_seconds=600,
+                    challenge_ttl_seconds=90, session_ttl_seconds=4 * 60 * 60,
                 )
                 self._remote_auth_challenge = challenge
                 channel.send(json.dumps({"type": "remote.auth.challenge", **challenge}, separators=(",", ":")))
