@@ -1,8 +1,8 @@
 """Desktop WebRTC peer lifecycle for authenticated cross-network sessions.
 
-The DataChannel supports diagnostic ping/pong and a one-time enrolled-device
-challenge proof. It does not carry desktop commands, shell operations, screen
-capture, audio or video.
+The DataChannel supports diagnostic ping/pong, enrolled-device authorization,
+and an opt-in bounded command bridge through the existing loopback /ws API.
+It does not carry shell operations, screen capture, audio or video.
 """
 from __future__ import annotations
 
