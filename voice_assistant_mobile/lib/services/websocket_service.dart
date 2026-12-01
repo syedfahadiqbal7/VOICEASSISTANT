@@ -933,6 +933,9 @@ class WebSocketService extends ChangeNotifier {
     _webrtcResponseSub = session.remoteResponses.listen(
       (response) => _handleMessage(jsonEncode(response)),
       onError: (Object error) {
+        if (!identical(_webrtcSession, session)) return;
+        _webrtcSession = null;
+        unawaited(MobileWebRtcSession.disconnectActive());
         lastError = 'Secure remote command channel failed';
         isConnected = false;
         isConnecting = false;
@@ -943,6 +946,7 @@ class WebSocketService extends ChangeNotifier {
       onDone: () {
         if (!identical(_webrtcSession, session)) return;
         _webrtcSession = null;
+        unawaited(MobileWebRtcSession.disconnectActive());
         isConnected = false;
         isConnecting = false;
         statusMessage = 'Remote connection closed';
