@@ -31,6 +31,8 @@ The product is intended to be self-hosted/local-first. A vendor-hosted relay or 
 - Provide a secure Flutter companion with device pairing, RBAC, approval and revocation.
 - Enable optional cross-network mobile access without exposing a raw public desktop listener.
 - Make development and release quality measurable through CI, physical acceptance, security review and operational runbooks.
+- Add an on-premises Application Security & Compliance workspace for internal application security and PCI DSS evidence workflows.
+- Add a Sales & Marketing Automation workspace for the user's own products/services and client organizations, with balanced operating cost.
 
 ## 3. Non-goals unless separately approved
 
@@ -42,7 +44,8 @@ The product is intended to be self-hosted/local-first. A vendor-hosted relay or 
 - Treating a plugin checksum or author field as cryptographic publisher authentication.
 - Treating CI builds as proof of physical device, production network or security certification.
 - Automatically enabling inactive integrations or personal automations without their prerequisites and explicit user configuration.
-- Adding unrelated product lines such as standalone Application Security & Compliance or Sales & Marketing Automation without an approved scope change.
+- Treating either approved new workstream as complete before its integrations, tests, approvals and operational acceptance gates pass.
+- Unapproved active security scans against third-party/production assets or outbound marketing without consent, authorization and required approval.
 
 ## 4. Architecture and trust boundaries
 
@@ -83,6 +86,16 @@ The mobile app must not receive desktop-only authorization tickets, private sign
 - Server validates every message and rechecks role/revocation.
 - Prefer WSS on untrusted networks.
 - Raw desktop API must not be exposed directly to the public internet.
+
+### 4.5 Isolated product workspaces
+
+Voice Assistant remains the central assistant and workflow interface, but the new security and sales capabilities must be isolated workspaces with separate data boundaries:
+
+- **Application Security & Compliance:** on-premises deployment for internal repositories, applications, test environments and compliance evidence. Scanner workers run with restricted permissions and network access; secrets and scan artifacts remain in the approved on-prem storage boundary.
+- **Sales & Marketing Automation:** workspace separation for the user's own products/services and each client organization. CRM records, contacts, consent, provider credentials, campaigns and analytics must be tenant/workspace scoped.
+- Both workspaces reuse platform identity, role checks, approval gates, audit, encryption, scheduling and rollback where appropriate; neither bypasses the central policy layer.
+- Security scan results and sales contact data must not be mixed into general assistant memory by default.
+- Outbound marketing actions and intrusive security tests require explicit authorization and auditable approvals.
 
 ### 4.4 WebRTC signaling and TURN
 
@@ -258,6 +271,75 @@ The mobile app must not receive desktop-only authorization tickets, private sign
 
 **Current state:** Structured diagnostics and multi-platform CI are present. Remaining: load/performance coverage, production monitoring/alerting, full E2E and security review.
 
+### 5.10 Application Security & Compliance workspace — approved, not implemented
+
+**Deployment constraint:** on-premises/internal. The workspace must support the user's own applications and authorized client environments only.
+
+**Functional scope**
+- Application/repository inventory, ownership, criticality, technology stack and scan authorization.
+- SAST and code-quality/security analysis using selected Semgrep, CodeQL and/or SonarQube integrations.
+- Software composition analysis, SBOM and vulnerability lifecycle using Dependency-Check, Trivy and Syft.
+- Secret detection and prevention using Gitleaks.
+- Authorized web/API dynamic testing using OWASP ZAP and, where licensed, Burp Suite.
+- Windows desktop/static binary assessment using suitable tools such as BinSkim and Ghidra where applicable.
+- PCI DSS v4.0.1 control/evidence register, owner, scope, status, due dates and traceable evidence.
+- Normalize findings into one model with severity, confidence, asset, evidence pointer, remediation owner, due date, exception/acceptance, retest and closure state.
+- AI-assisted explanation and remediation suggestions must cite the actual finding/evidence and remain human-reviewed.
+
+**Architecture and safety**
+- Central .NET 10 orchestration/API, PostgreSQL metadata, on-prem object/file storage (MinIO or controlled NAS), and a local AI provider where configured.
+- Scanner workers are isolated, least-privilege and restricted to explicitly authorized targets. No automatic active scan against an unapproved host or production system.
+- Store source code, scan artifacts and PCI evidence within the on-prem boundary. Redact secrets in logs and generated reports.
+- Keep scan credentials and tokens in a protected secret store; never store them in prompts or ordinary logs.
+- Existing Voice Assistant RBAC, approvals, audit, encryption and rollback apply to all privileged workflows.
+
+**Acceptance criteria**
+- A user cannot scan a repository, host or client environment without recorded authorization and scope.
+- SAST/SCA/secret/web/API scan results are normalized and traceable to tool/version, scan time, target and evidence.
+- False-positive suppression and risk acceptance are reasoned, owned, dated and auditable.
+- Remediation and retest update the same finding lifecycle without deleting original evidence.
+- PCI evidence has a named owner, control mapping, review status and history.
+- Tests prove worker isolation, permission boundaries, secret redaction, tenant separation and safe failure behavior.
+- No plugin or integration is marked complete while it is a placeholder or has untested side effects.
+
+**Initial tool selection (subject to version/license validation):** Semgrep, CodeQL, SonarQube, Gitleaks, OWASP Dependency-Check, Trivy, Syft, OWASP ZAP, Burp Suite (licensed use), DefectDojo, BinSkim and Ghidra.
+
+**Current state:** Approved roadmap scope only. No claim is made that this integrated workspace is implemented.
+
+### 5.11 Sales & Marketing Automation workspace — approved, not implemented
+
+**Target users:** the user's own products/services and separate client organizations.
+
+**Functional scope**
+- Prospect discovery and company/contact research through connected, approved providers.
+- Explainable lead scoring based on configured fit, intent and engagement criteria.
+- CRM pipeline, account/contact history, tasks, notes and opportunity stages.
+- Campaign planning and segmentation for email/content/social workflows supported by connected providers.
+- Follow-up scheduling, task queues and response tracking.
+- Performance dashboards for lead sources, funnel conversion, campaign engagement and ROI where provider data supports it.
+- Separate workspaces for own business and every client; support role-based access and client-specific reporting.
+
+**Architecture and safety**
+- Use HubSpot as the proposed CRM system of record and Apollo as the proposed prospecting source, subject to account/plan and API validation.
+- Provider integrations are connector-based and must be replaceable; do not hard-code one vendor into core orchestration.
+- Keep provider credentials, contacts, consent records, campaigns and analytics scoped to the correct workspace.
+- Require human approval before sending outbound messages, bulk outreach, publishing content or changing live campaign settings.
+- Enforce consent, unsubscribe/opt-out, suppression lists, provider terms, rate limits and audit.
+- AI may draft and prioritize; it must not autonomously send bulk campaigns or invent prospect facts.
+
+**Acceptance criteria**
+- Own-business and client workspaces cannot read or mutate one another's records.
+- Every lead score exposes its factors and source evidence.
+- Outbound messages and campaign changes require the configured approval gate.
+- Opt-outs and suppression lists are enforced before any send.
+- CRM synchronization is idempotent, auditable and handles provider rate limits/retries.
+- Dashboards clearly distinguish measured provider metrics from estimates.
+- Tests cover permissions, consent, tenant isolation, connector failures and duplicate event delivery.
+
+**Initial tool selection (balanced budget):** HubSpot CRM (Free tier where sufficient) as proposed CRM source of truth; Apollo as proposed prospecting provider; defer higher-cost analytics/SEO services such as Supermetrics and Ahrefs until validated demand justifies them. Provider plans, API permissions and terms must be checked before implementation.
+
+**Current state:** Approved roadmap scope only. No claim is made that the integrated sales/marketing workspace is implemented.
+
 ### 5.9 Deployment, packaging and release
 
 **Requirements**
@@ -290,7 +372,9 @@ The mobile app must not receive desktop-only authorization tickets, private sign
 | 7 | Deployment and release | Partial | Installer, signing, upgrade/rollback and runbooks |
 | 8A | Signed remote QR and WebRTC peer transport | Implemented in draft PR #85 | CI + protocol/security review + TURN/network acceptance |
 | 8B | WebRTC command bridge | Implemented in draft PR #86 | CI + authorization/lifecycle tests + physical acceptance |
-| 9 | Production readiness | Not complete | Independent security review, real-world acceptance and release gates |
+| 9A | Application Security & Compliance workspace | Approved; not implemented | On-prem scanner integrations, evidence lifecycle, worker isolation and authorized target acceptance |
+| 9B | Sales & Marketing Automation workspace | Approved; not implemented | CRM/prospecting/campaign connectors, consent, tenant isolation and end-to-end acceptance |
+| 10 | Production readiness | Not complete | Independent security review, real-world acceptance and release gates |
 
 Phases can be worked in parallel only where dependencies allow. Phase 8B depends on 8A. Production release must not bypass the physical-device and security gates.
 
@@ -305,7 +389,9 @@ Phases can be worked in parallel only where dependencies allow. Phase 8B depends
 7. Run backup/recovery drill, scheduler restart/uncertain-outcome drill and plugin isolation review.
 8. Complete performance/load and independent security review.
 9. Complete installer, signing, deployment documentation, rollback and support runbooks.
-10. Prepare release candidate only after all exit gates pass.
+10. Implement the on-prem Application Security & Compliance workspace with authorized scanning, normalized evidence, remediation/retest and PCI DSS v4.0.1 workflow.
+11. Implement Sales & Marketing Automation for own-business and client workspaces with CRM/prospecting/campaign integrations, consent enforcement and human approvals.
+12. Prepare release candidate only after all exit gates pass.
 
 ## 8. Release acceptance checklist
 
@@ -338,7 +424,7 @@ Any new product capability not described in this plan must have a short scope de
 5. Acceptance criteria and test strategy.
 6. Delivery phase, operational cost and support impact.
 
-Do not silently expand this project into unrelated commercial modules. Add approved scope here and reflect it in the progress document.
+The Application Security & Compliance and Sales & Marketing Automation workstreams above are already approved scope. Any additional capability outside this plan still requires an explicit scope decision and must be reflected in the progress document.
 
 ## 10. Document maintenance
 
