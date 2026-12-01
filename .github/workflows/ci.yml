@@ -10,7 +10,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    branches: [main, feature/webrtc-peer-connection, feature/webrtc-command-bridge]
+    branches: [main, feature/webrtc-peer-connection, feature/webrtc-command-bridge, feature/security-authorized-scope-foundation]
   workflow_dispatch:
 
 permissions:
