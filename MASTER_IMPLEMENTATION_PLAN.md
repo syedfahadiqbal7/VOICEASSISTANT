@@ -304,7 +304,7 @@ Voice Assistant remains the central assistant and workflow interface, but the ne
 
 **Initial tool selection (subject to version/license validation):** Semgrep, CodeQL, SonarQube, Gitleaks, OWASP Dependency-Check, Trivy, Syft, OWASP ZAP, Burp Suite (licensed use), DefectDojo, BinSkim and Ghidra.
 
-**Current state:** Initial authorization-scope and encrypted engagement-persistence foundation implemented in draft PR #87 and validated by CI run [#46648572812](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46648572812). This is not yet a usable end-to-end scanning workspace: authenticated authorizer verification, workspace RBAC, scanner admission integration, worker isolation, DNS/egress controls, scanner adapters, normalized findings and PCI evidence lifecycle remain outstanding.
+**Current state:** Initial authorization-scope and encrypted engagement-persistence foundation implemented in draft PR #87 at commit `21eae95864b533442210898a48171413f42ee029` and validated by successful CI run [#46654252222](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46654252222). This is not yet a usable end-to-end scanning workspace: authenticated authorizer verification, workspace RBAC, scanner admission integration, worker isolation, DNS/egress controls, scanner adapters, normalized findings and PCI evidence lifecycle remain outstanding.
 
 ### 5.11 Sales & Marketing Automation workspace — approved, not implemented
 
@@ -380,18 +380,17 @@ Phases can be worked in parallel only where dependencies allow. Phase 8B depends
 
 ## 7. Immediate execution order
 
-1. Complete CI for the current PR #86 commit; fix failures and wait for new CI.
-2. Complete code review of peer/bridge lifecycle, ticket expiry, device revocation, malformed frames and queue limits.
-3. Confirm PR #85 base CI and ensure stacked PR diff is clean.
-4. Deploy a controlled TURN test environment with short-lived credentials and TLS.
-5. Run separate-network acceptance on real Windows + Android/iOS devices, including cellular/CGNAT.
-6. Complete desktop Windows/Ollama/audio and mobile physical-device validation.
-7. Run backup/recovery drill, scheduler restart/uncertain-outcome drill and plugin isolation review.
-8. Complete performance/load and independent security review.
-9. Complete installer, signing, deployment documentation, rollback and support runbooks.
-10. Implement the on-prem Application Security & Compliance workspace with authorized scanning, normalized evidence, remediation/retest and PCI DSS v4.0.1 workflow.
-11. Implement Sales & Marketing Automation for own-business and client workspaces with CRM/prospecting/campaign integrations, consent enforcement and human approvals.
-12. Prepare release candidate only after all exit gates pass.
+1. Keep PR #85–#87 draft and unmerged; complete code review of WebRTC lifecycle, ticket expiry, device revocation, malformed frames and queue limits.
+2. Confirm PR #85 base CI and ensure stacked PR diffs are clean.
+3. Deploy a controlled TURN test environment with short-lived credentials and TLS.
+4. Run separate-network acceptance on real Windows + Android/iOS devices, including cellular/CGNAT.
+5. Complete desktop Windows/Ollama/audio and mobile physical-device validation.
+6. Run backup/recovery drill, scheduler restart/uncertain-outcome drill and plugin isolation review.
+7. Complete performance/load and independent security review.
+8. Complete installer, signing, deployment documentation, rollback and support runbooks.
+9. Continue Security workspace in dependency order: verified human authorizer identity and approval evidence; workspace ownership/RBAC; scanner-job admission gate; worker isolation/DNS/egress/resource controls; real on-prem SAST/SCA/secret scanner adapters; normalized findings and PCI evidence lifecycle.
+10. Implement Sales & Marketing Automation for own-business and client workspaces with CRM/prospecting/campaign integrations, consent enforcement and human approvals.
+11. Prepare release candidate only after all exit gates pass.
 
 ## 8. Release acceptance checklist
 
