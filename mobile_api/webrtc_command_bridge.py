@@ -131,8 +131,17 @@ class WebRtcCommandBridge:
 
         async def receive_responses(socket) -> None:
             async for raw in socket:
-                if not isinstance(raw, str) or len(raw.encode("utf-8")) > _MAX_FRAME_BYTES:
-                    raise WebRtcCommandBridgeError("Local API response exceeds the DataChannel size limit")
+                if not isinstance(raw, str):
+                    raise WebRtcCommandBridgeError("Local API returned a non-text response")
+                if len(raw.encode("utf-8")) > _MAX_FRAME_BYTES:
+                    # Preserve the command channel with a bounded error rather
+                    # than tearing down the entire remote session for a large
+                    # schedules/history payload.
+                    send_response({
+                        "type": "error",
+                        "message": "Local API response exceeds the secure transport size limit",
+                    })
+                    continue
                 try:
                     response = json.loads(raw)
                 except (TypeError, ValueError) as error:
@@ -146,7 +155,7 @@ class WebRtcCommandBridge:
             async with connect(
                 self.local_ws_url,
                 extra_headers=self._headers,
-                max_size=_MAX_FRAME_BYTES,
+                max_size=64 * 1024,
                 open_timeout=5,
                 close_timeout=2,
                 ping_interval=20,
