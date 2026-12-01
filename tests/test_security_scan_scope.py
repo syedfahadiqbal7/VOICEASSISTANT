@@ -113,3 +113,39 @@ def test_authorization_metadata_and_scan_types_are_mandatory():
         scope(authorization_reference="")
     with pytest.raises(ScopeViolation):
         scope(allowed_scan_types=())
+
+
+
+def test_wildcard_authorization_does_not_allow_apex_or_wildcard_target():
+    policy = scope()
+    with pytest.raises(ScopeViolation):
+        validate_network_target(policy, "staging.example.net", "web_active", now=NOW)
+    with pytest.raises(ScopeViolation):
+        validate_network_target(policy, "*.api.staging.example.net", "web_active", now=NOW)
+    assert validate_network_target(
+        policy, "api.staging.example.net", "web_active", now=NOW
+    ) == "api.staging.example.net"
+
+
+def test_scope_copies_mutable_collections_and_rejects_invalid_production_flag():
+    scan_types = ["static_code"]
+    domains = ["example.com"]
+    policy = scope(allowed_scan_types=scan_types, allowed_domains=domains)
+    scan_types.append("web_active")
+    domains.append("attacker.invalid")
+    assert policy.allowed_scan_types == ("static_code",)
+    assert policy.allowed_domains == ("example.com",)
+    with pytest.raises((AttributeError, TypeError)):
+        policy.allowed_domains += ("attacker.invalid",)
+    with pytest.raises(ScopeViolation, match="boolean"):
+        scope(allow_production="false")
+
+
+def test_authorized_repository_roots_must_be_directories(tmp_path):
+    root_file = tmp_path / "not-a-directory.txt"
+    root_file.write_text("x", encoding="utf-8")
+    policy = scope(repository_roots=(str(root_file),))
+    candidate = tmp_path / "child"
+    candidate.mkdir()
+    with pytest.raises(ScopeViolation, match="directory"):
+        validate_repository_target(policy, str(candidate), "static_code", now=NOW)

@@ -60,6 +60,18 @@ class AuthorizedScanScope:
     allow_production: bool = False
 
     def __post_init__(self) -> None:
+        # Copy caller collections so the frozen scope cannot be mutated indirectly.
+        for field_name in ("allowed_scan_types", "allowed_domains", "allowed_networks", "repository_roots"):
+            value = getattr(self, field_name)
+            if isinstance(value, (str, bytes)):
+                raise ScopeViolation(f"{field_name} must be a collection of strings")
+            try:
+                object.__setattr__(self, field_name, tuple(value))
+            except TypeError as error:
+                raise ScopeViolation(f"{field_name} must be a collection of strings") from error
+        if not isinstance(self.allow_production, bool):
+            raise ScopeViolation("allow_production must be a boolean")
+
         for field_name in ("workspace_id", "engagement_id", "authorized_by", "authorization_reference"):
             value = getattr(self, field_name)
             if not isinstance(value, str) or not value.strip() or len(value) > 256:
@@ -101,7 +113,7 @@ def validate_network_target(
 ) -> str:
     """Validate an explicit URL, hostname, or IP against an active engagement."""
     _scope_is_active(scope, now)
-    if scan_type not in scope.allowed_scan_types:
+    if not isinstance(scan_type, str) or scan_type not in scope.allowed_scan_types:
         raise ScopeViolation("Scan type is not authorized for this engagement")
     if is_production and not scope.allow_production:
         raise ScopeViolation("Production scanning is not authorized")
@@ -119,6 +131,8 @@ def validate_network_target(
         raise ScopeViolation("Scan target URL is malformed") from error
     if not host or parsed.username is not None or parsed.password is not None:
         raise ScopeViolation("Scan target must not contain credentials and must include a host")
+    if "*" in host:
+        raise ScopeViolation("Wildcard hosts are not valid scan targets")
     if has_scheme and parsed.scheme.lower() not in {"http", "https"}:
         raise ScopeViolation("Only HTTP and HTTPS targets are supported")
     if parsed.fragment:
@@ -134,7 +148,9 @@ def validate_network_target(
         for item in scope.allowed_domains:
             wildcard = item.startswith("*.")
             authorized = _domain(item)
-            if normalized_host == authorized or (wildcard and normalized_host.endswith("." + authorized)):
+            if (wildcard and normalized_host.endswith("." + authorized)) or (
+                not wildcard and normalized_host == authorized
+            ):
                 allowed = True
                 break
         if not allowed:
@@ -167,6 +183,8 @@ def validate_repository_target(
         if not candidate.is_dir():
             raise ScopeViolation("Repository target must be an existing directory")
         roots = [Path(root).expanduser().resolve(strict=True) for root in scope.repository_roots]
+        if any(not root.is_dir() for root in roots):
+            raise ScopeViolation("Every authorized repository root must be an existing directory")
     except OSError as error:
         raise ScopeViolation("Repository target or authorized root is unavailable") from error
     if not any(candidate == root or root in candidate.parents for root in roots):
