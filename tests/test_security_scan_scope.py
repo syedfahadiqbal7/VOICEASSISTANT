@@ -157,3 +157,18 @@ def test_authorized_repository_roots_must_be_directories(tmp_path):
     candidate.mkdir()
     with pytest.raises(ScopeViolation, match="directory"):
         validate_repository_target(policy, str(candidate), "static_code", now=NOW)
+
+
+@pytest.mark.parametrize("network", [None, 123, ["10.0.0.0/8"], ""])
+def test_invalid_authorized_network_types_fail_with_scope_violation(network):
+    with pytest.raises(ScopeViolation, match="Authorized IP network"):
+        scope(allowed_networks=(network,))
+
+
+@pytest.mark.parametrize("production_flag", ["false", 1, None, []])
+def test_production_classification_must_be_an_explicit_boolean(production_flag):
+    with pytest.raises(ScopeViolation, match="classification"):
+        validate_network_target(
+            scope(), "example.com", "web_passive", now=NOW,
+            is_production=production_flag,
+        )
