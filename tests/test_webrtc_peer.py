@@ -324,9 +324,20 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
             }))
             await asyncio.wait_for(pong_received.wait(), timeout=10)
             assert "data_channel_open" in statuses
+
+            # Exercise the real remote teardown path rather than relying only
+            # on desktop.close() to revoke the session during test cleanup.
+            await asyncio.wait_for(mobile.close(), timeout=5)
+            for _ in range(40):
+                if remote_store.state(challenge["session_id"]) == "unknown":
+                    break
+                await asyncio.sleep(0.05)
+            assert remote_store.state(challenge["session_id"]) == "unknown"
+            assert "data_channel_closed" in statuses or "closed" in statuses
         finally:
             desktop.close()
-            await asyncio.wait_for(mobile.close(), timeout=5)
+            if mobile.connectionState != "closed":
+                await asyncio.wait_for(mobile.close(), timeout=5)
         assert remote_store.state(challenge["session_id"]) == "unknown"
 
     asyncio.run(scenario())
