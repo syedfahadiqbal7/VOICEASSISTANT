@@ -233,7 +233,12 @@ class DesktopWebRtcSession:
 
         @pc.on("connectionstatechange")
         async def on_connection_state_change():
-            self._status("connected" if pc.connectionState == "connected" else pc.connectionState)
+            state = pc.connectionState
+            self._status("connected" if state == "connected" else state)
+            if state in {"failed", "closed"}:
+                self._stop.set()
+                if self._bridge_stop is not None:
+                    self._bridge_stop.set()
 
         @pc.on("iceconnectionstatechange")
         async def on_ice_state_change():
@@ -259,6 +264,9 @@ class DesktopWebRtcSession:
         @channel.on("close")
         def on_channel_close():
             self._status("data_channel_closed")
+            self._stop.set()
+            if self._bridge_stop is not None:
+                self._bridge_stop.set()
 
         @channel.on("message")
         def on_channel_message(message):
@@ -331,6 +339,14 @@ class DesktopWebRtcSession:
                 self._bridge_task.cancel()
                 await asyncio.gather(self._bridge_task, return_exceptions=True)
                 self._bridge_task = None
+            # Revoke the desktop-only ticket even when the optional command
+            # bridge was disabled or the peer failed before it could start.
+            challenge = self._remote_auth_challenge
+            if challenge is not None and self._remote_session_store is not None:
+                self._remote_session_store.revoke_session(challenge["session_id"])
+            self._remote_auth_challenge = None
+            self._remote_auth_ticket = None
+            self._remote_auth_completed = False
             await pc.close()
             self._pc = None
             self._channel = None
