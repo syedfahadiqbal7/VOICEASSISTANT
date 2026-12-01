@@ -473,7 +473,7 @@ class WebSocketService extends ChangeNotifier {
           accessTicket.length > 128 ||
           returnedExpiry is! int ||
           returnedExpiry <= DateTime.now().millisecondsSinceEpoch ||
-          returnedExpiry > DateTime.now().millisecondsSinceEpoch + 900000) {
+          returnedExpiry > DateTime.now().millisecondsSinceEpoch + 8 * 60 * 60 * 1000 + 180000) {
         throw const FormatException("Desktop returned an invalid remote-session ticket");
       }
 
