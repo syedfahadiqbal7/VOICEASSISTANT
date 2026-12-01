@@ -2,6 +2,12 @@
 
 A Windows-oriented local AI assistant with a CustomTkinter desktop UI, Ollama-compatible LLM integration, planning and tool execution, security approvals, local history/memory, scheduled jobs, plugins, audio input/output, a FastAPI/WebSocket mobile bridge, and a Flutter companion app.
 
+## Project implementation documents
+
+- [Implementation progress](IMPLEMENTATION_PROGRESS.md) — current completion status, CI evidence, active pull requests, blockers and remaining work.
+- [Master implementation plan](MASTER_IMPLEMENTATION_PLAN.md) — approved project scope, architecture, requirements, phases and release acceptance criteria.
+
+
 ## Application features
 
 Voice Assistant combines a local-first Windows desktop AI agent with a Flutter companion app. The desktop remains the trusted execution and security authority; the mobile app is a companion interface, not a standalone agent host.
