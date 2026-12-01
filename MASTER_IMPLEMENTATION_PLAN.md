@@ -304,7 +304,7 @@ Voice Assistant remains the central assistant and workflow interface, but the ne
 
 **Initial tool selection (subject to version/license validation):** Semgrep, CodeQL, SonarQube, Gitleaks, OWASP Dependency-Check, Trivy, Syft, OWASP ZAP, Burp Suite (licensed use), DefectDojo, BinSkim and Ghidra.
 
-**Current state:** Approved roadmap scope only. No claim is made that this integrated workspace is implemented.
+**Current state:** Initial authorization-scope and encrypted engagement-persistence foundation implemented in draft PR #87 and validated by CI run [#46648572812](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46648572812). This is not yet a usable end-to-end scanning workspace: authenticated authorizer verification, workspace RBAC, scanner admission integration, worker isolation, DNS/egress controls, scanner adapters, normalized findings and PCI evidence lifecycle remain outstanding.
 
 ### 5.11 Sales & Marketing Automation workspace — approved, not implemented
 
@@ -372,7 +372,7 @@ Voice Assistant remains the central assistant and workflow interface, but the ne
 | 7 | Deployment and release | Partial | Installer, signing, upgrade/rollback and runbooks |
 | 8A | Signed remote QR and WebRTC peer transport | Implemented in draft PR #85 | CI + protocol/security review + TURN/network acceptance |
 | 8B | WebRTC command bridge | Implemented in draft PR #86 | CI + authorization/lifecycle tests + physical acceptance |
-| 9A | Application Security & Compliance workspace | Approved; not implemented | On-prem scanner integrations, evidence lifecycle, worker isolation and authorized target acceptance |
+| 9A | Application Security & Compliance workspace | Authorization scope + encrypted engagement persistence implemented; integration incomplete | Authenticated approval/RBAC, scanner admission, worker isolation/egress controls, on-prem scanner integrations, evidence lifecycle and authorized target acceptance |
 | 9B | Sales & Marketing Automation workspace | Approved; not implemented | CRM/prospecting/campaign connectors, consent, tenant isolation and end-to-end acceptance |
 | 10 | Production readiness | Not complete | Independent security review, real-world acceptance and release gates |
 
