@@ -137,17 +137,13 @@ This is a source change committed to the PR #86 branch. Its CI is not yet confir
 
 The Android job initially encountered an external Maven Central HTTP 429 rate limit, then passed on retry. This was a dependency-download rate-limit event, not evidence of an application-code failure.
 
-### 3.2 Current validation — do not mark complete yet
+### 3.2 Current validation — live status
 
-[CI run #46624511524](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46624511524) — commit `2a94ff63eeec8fc7340426161fffa686f47b7da2`:
+The latest PR #86 branch head includes the WebRTC lifecycle fix plus the new implementation documents and README corrections. Its CI is triggered automatically on the current head. Use the live [PR #86 Checks](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/86) view for the authoritative current result.
 
-| Job | Last observed status | Result |
-|---|---|---|
-| Python tests (Windows) | In progress | Not yet confirmed |
-| Flutter validation and Android build | In progress / Android APK build | Not yet confirmed |
-| iOS simulator validation (unsigned) | Queued | Not yet confirmed |
+Earlier runs on intermediate commits were cancelled when newer commits were pushed; those cancellations are not test failures. The last fully confirmed successful run remains [CI run #46610490470](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46610490470) on commit `53788400b2565212dfefa7db7b82cf087686768c`.
 
-**Required next action:** wait for this run to finish. If any job fails, inspect its logs, fix the underlying issue, commit the correction and wait for the new CI run before proceeding.
+**Required next action:** wait for all jobs on the latest PR head to finish. If any job fails, inspect its logs, fix the underlying issue, commit the correction and wait for the new CI run before proceeding.
 
 ### 3.3 Historical baseline
 
