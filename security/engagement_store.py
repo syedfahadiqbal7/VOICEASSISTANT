@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Iterator
 
 from agent.storage import atomic_write_json, load_json
-from security.scan_scope import AuthorizedScanScope, ScopeViolation, _scope_is_active
+from security.scan_scope import AuthorizedScanScope, _scope_is_active
 
 _LOCK = threading.RLock()
 _GENESIS = "0" * 64
@@ -49,6 +49,10 @@ def _scope_to_record(scope: AuthorizedScanScope) -> dict:
 
 def _record_to_scope(record: dict) -> AuthorizedScanScope:
     try:
+        for field in ("allowed_scan_types", "allowed_domains", "allowed_networks", "repository_roots"):
+            values = record[field]
+            if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+                raise ValueError(f"{field} must be a list of strings")
         return AuthorizedScanScope(
             workspace_id=record["workspace_id"],
             engagement_id=record["engagement_id"],
@@ -146,16 +150,68 @@ class SecurityEngagementStore:
         ):
             raise ValueError("Security engagement store has an invalid schema")
         previous = _GENESIS
+        event_ids: set[str] = set()
         for event in data["events"]:
-            if not isinstance(event, dict) or event.get("previous_hash") != previous:
+            if not isinstance(event, dict):
                 raise ValueError("Security engagement audit chain is invalid")
+            required = {"event_id", "occurred_at", "action", "engagement_id", "actor", "reason", "previous_hash", "event_hash"}
+            if set(event) != required or any(not isinstance(event.get(key), str) for key in required):
+                raise ValueError("Security engagement audit event is invalid")
+            if (
+                not event["event_id"] or event["event_id"] in event_ids
+                or event["action"] not in {"engagement_created", "engagement_revoked"}
+                or not event["engagement_id"] or not event["actor"]
+                or event["previous_hash"] != previous
+                or len(event["event_hash"]) != 64
+            ):
+                raise ValueError("Security engagement audit chain is invalid")
+            try:
+                occurred = datetime.fromisoformat(event["occurred_at"])
+                if occurred.tzinfo is None or occurred.utcoffset() is None:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError("Security engagement audit timestamp is invalid")
             expected = _event_hash(event)
-            if event.get("event_hash") != expected:
+            if event["event_hash"] != expected:
                 raise ValueError("Security engagement audit chain is invalid")
+            event_ids.add(event["event_id"])
             previous = expected
-        identifiers = [item.get("engagement_id") for item in data["engagements"] if isinstance(item, dict)]
-        if len(identifiers) != len(data["engagements"]) or len(set(identifiers)) != len(identifiers):
-            raise ValueError("Security engagement records are invalid or duplicated")
+
+        identifiers: list[str] = []
+        record_ids: set[str] = set()
+        for item in data["engagements"]:
+            if not isinstance(item, dict):
+                raise ValueError("Security engagement records are invalid")
+            scope = _record_to_scope(item)
+            record_id = item.get("record_id")
+            created_at = item.get("created_at")
+            revoked_at = item.get("revoked_at")
+            revoked_by = item.get("revoked_by")
+            revocation_reason = item.get("revocation_reason")
+            if (
+                not isinstance(record_id, str) or not record_id or record_id in record_ids
+                or not isinstance(created_at, str)
+                or (revoked_at is not None and not isinstance(revoked_at, str))
+                or (revoked_by is not None and not isinstance(revoked_by, str))
+                or (revocation_reason is not None and not isinstance(revocation_reason, str))
+                or ((revoked_at is None) != (revoked_by is None))
+                or ((revoked_at is None) != (revocation_reason is None))
+            ):
+                raise ValueError("Security engagement record metadata is invalid")
+            try:
+                created = datetime.fromisoformat(created_at)
+                if created.tzinfo is None or created.utcoffset() is None:
+                    raise ValueError
+                if revoked_at is not None:
+                    revoked = datetime.fromisoformat(revoked_at)
+                    if revoked.tzinfo is None or revoked.utcoffset() is None:
+                        raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError("Security engagement record timestamp is invalid")
+            identifiers.append(scope.engagement_id)
+            record_ids.add(record_id)
+        if len(set(identifiers)) != len(identifiers):
+            raise ValueError("Security engagement records are duplicated")
         return data
 
     def _append_event(self, data: dict, action: str, engagement_id: str, actor: str, reason: str = "") -> None:
