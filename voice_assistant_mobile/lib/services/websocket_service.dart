@@ -969,12 +969,15 @@ class WebSocketService extends ChangeNotifier {
       statusColor = '#27AE60';
       lastError = null;
       notifyListeners();
-      requestSessionState();
-      requestSchedules();
-      requestScheduleHistory();
+      // The local /ws bridge emits its normal "connected" frame; its existing
+      // handler requests session state, schedules, and history exactly once.
     }).catchError((Object error) {
       if (!identical(_webrtcSession, session)) return;
       _webrtcSession = null;
+      unawaited(_webrtcResponseSub?.cancel());
+      _webrtcResponseSub = null;
+      // A failed authorization must not leave the relay peer alive on mobile.
+      unawaited(MobileWebRtcSession.disconnectActive());
       isConnecting = false;
       isConnected = false;
       statusMessage = 'Secure remote connection failed';
