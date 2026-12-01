@@ -61,6 +61,7 @@ def test_bridge_uses_ticket_only_on_loopback_and_forwards_existing_api_frames():
         async def handler(socket, _path):
             received_headers.update(dict(socket.request_headers))
             await socket.send(json.dumps({"type": "connected", "conn_id": "local-1"}))
+            await socket.send(json.dumps({"type": "schedules", "jobs": ["x" * 5000]}))
             raw = await socket.recv()
             server_requests.append(json.loads(raw))
             await socket.send(json.dumps({"type": "pong"}))
@@ -100,6 +101,10 @@ def test_bridge_uses_ticket_only_on_loopback_and_forwards_existing_api_frames():
         assert received_headers["x-voiceassistant-session-ticket"] == "T" * 43
         assert server_requests == [{"type": "ping"}]
         assert {"type": "connected", "conn_id": "local-1"} in responses
+        assert {
+            "type": "error",
+            "message": "Local API response exceeds the secure transport size limit",
+        } in responses
         assert {"type": "pong"} in responses
 
     asyncio.run(scenario())
