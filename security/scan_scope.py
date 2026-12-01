@@ -88,9 +88,11 @@ class AuthorizedScanScope:
         for domain in self.allowed_domains:
             _domain(domain)
         for network in self.allowed_networks:
+            if not isinstance(network, str) or not network.strip():
+                raise ScopeViolation("Authorized IP network is invalid")
             try:
                 ipaddress.ip_network(network, strict=False)
-            except ValueError as error:
+            except (TypeError, ValueError) as error:
                 raise ScopeViolation("Authorized IP network is invalid") from error
         for root in self.repository_roots:
             if not isinstance(root, str) or not root.strip() or len(root) > 2048:
@@ -115,6 +117,8 @@ def validate_network_target(
     _scope_is_active(scope, now)
     if not isinstance(scan_type, str) or scan_type not in scope.allowed_scan_types:
         raise ScopeViolation("Scan type is not authorized for this engagement")
+    if not isinstance(is_production, bool):
+        raise ScopeViolation("Production classification must be a boolean")
     if is_production and not scope.allow_production:
         raise ScopeViolation("Production scanning is not authorized")
 
