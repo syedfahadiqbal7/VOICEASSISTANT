@@ -102,3 +102,28 @@ def test_wrong_encryption_key_fails_closed(tmp_path, monkeypatch):
 
     with pytest.raises(DataProtectionError):
         store.list_engagements()
+
+
+
+def test_malformed_persisted_scope_collections_fail_closed(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", "78" * 32)
+    store = _store(tmp_path)
+    store.create(_scope(), now=NOW)
+    raw = __import__("agent.storage", fromlist=["load_json"]).load_json(store.path)
+    raw["engagements"][0]["allowed_domains"] = "staging.example.test"
+    __import__("agent.storage", fromlist=["atomic_write_json"]).atomic_write_json(store.path, raw, encrypt=True)
+
+    with pytest.raises(ValueError, match="invalid"):
+        store.get("eng-persist-001")
+
+
+def test_malformed_audit_event_fields_fail_closed(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", "79" * 32)
+    store = _store(tmp_path)
+    store.create(_scope(), now=NOW)
+    raw = __import__("agent.storage", fromlist=["load_json"]).load_json(store.path)
+    raw["events"][0]["actor"] = None
+    __import__("agent.storage", fromlist=["atomic_write_json"]).atomic_write_json(store.path, raw, encrypt=True)
+
+    with pytest.raises(ValueError, match="audit event"):
+        store.audit_events()
