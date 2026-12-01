@@ -127,7 +127,7 @@ This is a source change committed to the PR #86 branch. Subsequent validation ch
 
 ### 3.1 Latest completed successful validation — PR #87 head
 
-[CI run #46648572812](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46648572812) — commit `140df0c56f41af64755d7cb31a78f668b784f737`:
+[CI run #46654252222](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46654252222) — commit `21eae95864b533442210898a48171413f42ee029` (2026-12-01):
 
 | Job | Result |
 |---|---|
@@ -140,7 +140,7 @@ This run includes the engagement-store strict validation and malformed-record re
 
 ### 3.2 Current validation status
 
-The latest PR #87 implementation commit has green automated CI. The documentation updates now being prepared must also pass CI. CI does not replace physical Android/iOS, Windows target-machine, TURN/CGNAT or production security acceptance.
+The latest PR #87 implementation commit `21eae95864b533442210898a48171413f42ee029` has green automated CI: Windows Python security regression tests, Flutter validation/Android build and iOS simulator validation all passed. The subsequent documentation-only update must also pass CI. CI does not replace physical Android/iOS, Windows target-machine, TURN/CGNAT or production security acceptance.
 
 ### 3.3 Historical baseline
 
@@ -162,6 +162,7 @@ CI does not certify:
 |---|---|---|---|
 | [#85](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/85) | WebRTC peer connectivity foundation | Open, draft | Not merged |
 | [#86](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/86) | WebRTC command bridge | Open, draft | Not merged |
+| [#87](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/87) | Fail-closed security scan authorization scope + encrypted engagement persistence | Open, draft | Not merged |
 
 PR #86 depends on PR #85 as its base. Keep both draft until implementation review, required CI and acceptance gates are complete. Do not merge without explicit owner approval.
 
@@ -169,7 +170,9 @@ PR #86 depends on PR #85 as its base. Keep both draft until implementation revie
 
 ### P0 — Complete current WebRTC CI and code review
 
-- [x] Validate PR #87 implementation commit `140df0c` — [CI run #46648572812](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46648572812) passed all required jobs.
+- [x] PR #87 security-scope foundation CI passed on `21eae95864b533442210898a48171413f42ee029` — [run #46654252222](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46654252222).
+
+- [x] Validate PR #87 implementation commit `21eae95864b533442210898a48171413f42ee029` — [CI run #46654252222](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46654252222) passed Windows Python, Flutter/Android and iOS simulator jobs.
 - [ ] Investigate and fix any failing job; wait for the resulting CI to finish.
 - [ ] Review authorization failure, disconnect, peer-failed, DataChannel-close and desktop shutdown cleanup.
 - [ ] Verify device revocation and session expiry invalidate the command bridge promptly.
