@@ -19,6 +19,7 @@ class OIDCSettings:
     audience: str
     client_id: str
     timeout_seconds: float = 5.0
+    allowed_authorized_parties: tuple[str, ...] = ("voiceassistant-mobile",)
 
     def __post_init__(self) -> None:
         parsed = urlparse(self.issuer)
@@ -117,6 +118,8 @@ class KeycloakOIDCVerifier:
 
     def verify(self, bearer_token: str) -> HumanPrincipal:
         claims = self._decode(bearer_token)
+        if claims.get("azp") not in self.settings.allowed_authorized_parties:
+            raise IdentityError("OIDC authorized party is not an approved human client")
         email = claims.get("email")
         if not isinstance(email, str) or not email.strip() or claims.get("email_verified") is not True:
             raise IdentityError("A verified human email identity is required")

@@ -202,6 +202,8 @@ class SecurityControlPlane:
             if not workspace:
                 raise ValueError("Workspace does not exist")
             self._require(workspace, principal, "security_workspace_owner")
+            if member_subject == workspace.get("owner_subject"):
+                raise ValueError("Workspace owner role cannot be reassigned through member management")
             workspace["members"][member_subject] = {"role": role, "email": email.strip().lower()}
             self._event(data, "workspace_member_added", self._human_subject(principal),
                         f"{workspace_id}:{member_subject}", role)

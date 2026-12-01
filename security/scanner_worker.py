@@ -30,7 +30,7 @@ class ScannerResult:
     findings: tuple[dict[str, Any], ...]
 
 
-_IMAGE_DIGEST = re.compile(r"^.+@sha256:[0-9a-f]{64}$")
+_IMAGE_DIGEST = re.compile(r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+(?::[A-Za-z0-9_.-]+)?@sha256:[0-9a-f]{64}$")
 _MAX_OUTPUT = 20 * 1024 * 1024
 _COMMANDS = {
     "semgrep": ["semgrep", "scan", "--json", "--config", "/rules/semgrep.yml", "/src"],
@@ -42,6 +42,7 @@ _COMMANDS = {
 
 def _severity(value: Any) -> str:
     normalized = str(value or "unknown").upper()
+    normalized = {"ERROR": "HIGH", "WARNING": "MEDIUM"}.get(normalized, normalized)
     return normalized if normalized in {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"} else "UNKNOWN"
 
 
@@ -117,6 +118,8 @@ class DockerScannerWorker:
         source = Path(repository).resolve(strict=True)
         if not source.is_dir():
             raise ScannerExecutionError("Scanner source must be a directory")
+        if any("," in str(path) or "\\n" in str(path) for path in (source, self.rules_dir, self.trivy_cache_dir)):
+            raise ScannerExecutionError("Scanner mount paths contain unsupported characters")
         scanner_args = list(_COMMANDS[scanner])
         if scanner == "gitleaks" and (self.rules_dir / "gitleaks.toml").is_file():
             scanner_args[1:1] = ["--config", "/rules/gitleaks.toml"]

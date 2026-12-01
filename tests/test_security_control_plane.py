@@ -165,6 +165,8 @@ def test_operator_cannot_grant_approver_role_or_admin_role(tmp_path, monkeypatch
         plane.add_member(admin, "workspace-a", principal("intruder"), "platform_admin")
     with pytest.raises(AuthorizationDenied):
         plane.add_member(operator, "workspace-a", principal("intruder"), "security_operator")
+    with pytest.raises(ValueError, match="owner role"):
+        plane.add_member(admin, "workspace-a", admin, "security_viewer")
 
 
 class _Response:
@@ -196,7 +198,7 @@ def test_oidc_requires_tls_discovery_verified_email_and_known_roles(monkeypatch)
     monkeypatch.setattr("security.oidc_identity.jwt.PyJWKClient", Jwks)
     claims = {
         "iss": issuer, "sub": "human-1", "aud": "voice-api", "iat": 100, "exp": 9999999999,
-        "email": "person@example.test", "email_verified": True, "preferred_username": "person",
+        "email": "person@example.test", "email_verified": True, "preferred_username": "person", "azp": "voiceassistant-mobile",
         "realm_access": {"roles": ["security_operator", "made_up_role"]},
     }
     monkeypatch.setattr("security.oidc_identity.jwt.decode", lambda *a, **k: claims)
@@ -206,6 +208,10 @@ def test_oidc_requires_tls_discovery_verified_email_and_known_roles(monkeypatch)
     assert identity.roles == frozenset({"security_operator"})
     claims["email_verified"] = False
     with pytest.raises(IdentityError, match="verified human"):
+        verifier.verify("signed.jwt")
+    claims["email_verified"] = True
+    claims["azp"] = "untrusted-client"
+    with pytest.raises(IdentityError, match="authorized party"):
         verifier.verify("signed.jwt")
 
 
