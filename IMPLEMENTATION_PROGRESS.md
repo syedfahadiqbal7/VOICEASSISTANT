@@ -216,7 +216,9 @@ PR #86 depends on PR #85 as its base. Keep both draft until implementation revie
 
 ### P4 — Product completion and release engineering
 
-- [ ] Implement only the personal automation catalogue entries that are explicitly in approved scope; keep incomplete integrations disabled.
+- [ ] Complete the approved Application Security & Compliance workstream for on-prem/internal use: project inventory, source/SAST, dependency and secret scanning, web/API dynamic testing, desktop/Windows assessment, PCI DSS v4.0.1 evidence and remediation/retest workflow.
+- [ ] Complete the approved Sales & Marketing Automation workstream for both the user's own products/services and client organizations: prospecting, explainable lead scoring, CRM pipeline, campaign orchestration, follow-ups and analytics.
+- [ ] Audit all existing plugins and the 32 inactive personal-automation catalogue entries; implement, test and document each approved capability or keep it explicitly disabled. No placeholder tools may be represented as complete.
 - [ ] Finish Windows installer/update/uninstall and configuration migration.
 - [ ] Configure protected production Android signing and iOS signing/provisioning.
 - [ ] Add release checklist, versioning, rollback, support and incident-response runbooks.
@@ -236,7 +238,23 @@ Unless separately approved, the current Voice Assistant delivery does not includ
 - A claim of universal CGNAT traversal without real network acceptance.
 - Production certification based solely on GitHub Actions.
 
-Application Security & Compliance as a separate commercial product module and Sales & Marketing Automation as a separate product module are not included in the source-confirmed Voice Assistant scope in this status baseline. Add them only through an explicit scope decision and a separate requirements/architecture plan.
+### Approved upcoming product workstreams (not yet implemented)
+
+The user explicitly approved these two workstreams for Voice Assistant on 2026-11-26. They are part of the project roadmap, not completed features:
+
+1. **Application Security & Compliance — on-premises/internal deployment**
+   - Cover source/code security, dependency and supply-chain risk, secrets, web/API dynamic testing, Windows desktop assessment and PCI DSS v4.0.1 evidence workflows.
+   - Keep scanner workers isolated from the central assistant and from one another; retain existing approval, RBAC, audit, encryption and rollback boundaries.
+   - Initial tool candidates include Semgrep/CodeQL/SonarQube, Gitleaks, Dependency-Check, Trivy/Syft, OWASP ZAP, Burp Suite, DefectDojo, BinSkim and Ghidra. Integration and licensing must be verified before claiming support.
+   - Produce normalized findings, evidence ownership, remediation tasks, retest results and human-reviewed compliance reports.
+
+2. **Sales & Marketing Automation — own products/services and client organizations**
+   - Support prospect discovery, explainable lead scoring, CRM pipeline, outreach/campaign orchestration, follow-up scheduling and performance analytics.
+   - Keep each business/workspace's contacts, credentials, consent, campaign data and audit history isolated.
+   - Use HubSpot as the proposed CRM source of truth and Apollo as the proposed prospecting source; add campaign/analytics providers only when selected and connected.
+   - Require human approval for outbound messages and bulk actions; enforce opt-out, consent, rate limits and provider terms.
+
+**Delivery constraint:** balanced budget. Prefer free/community tiers and self-hosted/on-prem components where practical; paid seats/services must be justified by capability and usage. These workstreams must not be marked complete until their real integrations, security controls, end-to-end tests and operator documentation exist.
 
 ## 7. Status update rules
 
