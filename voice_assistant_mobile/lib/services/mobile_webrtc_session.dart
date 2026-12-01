@@ -11,6 +11,7 @@ import 'signaling_envelope.dart';
 const String _transportChannelLabel = 'voiceassistant.transport.v1';
 const int _maxSdpBytes = 16 * 1024;
 const int _maxDataChannelMessageBytes = 4096;
+const int _maxRemoteSessionTtlMs = 8 * 60 * 60 * 1000;
 
 /// Negotiates WebRTC over an authenticated relay and proves the enrolled
 /// mobile identity over the resulting encrypted DataChannel.
@@ -347,7 +348,7 @@ class MobileWebRtcSession {
                 .hasMatch(decoded['session_id'] as String) ||
             expiry is! int ||
             expiry <= DateTime.now().millisecondsSinceEpoch ||
-            expiry > (_remoteAuthExpiryMs ?? 0) + 600000) {
+            expiry > (_remoteAuthExpiryMs ?? 0) + _maxRemoteSessionTtlMs + 180000) {
           _status('remote_auth_rejected');
         } else {
           _remoteAuthExpiryMs = expiry;
