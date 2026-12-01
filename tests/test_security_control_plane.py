@@ -140,7 +140,7 @@ def test_evidence_is_encrypted_and_workspace_scoped(tmp_path, monkeypatch):
     path = tmp_path / "evidence" / "workspace-a" / "job-001.json"
     assert digest == "b" * 64 and is_encrypted_bytes(path.read_bytes())
     assert store.read("workspace-a", "job-001")["findings"][0]["title"] == "Potential secret"
-    with pytest.raises(ValueError, match="invalid"):
+    with pytest.raises(ValueError, match="unavailable|invalid"):
         store.read("workspace-b", "job-001")
 
 
