@@ -2,9 +2,9 @@
 
 **Last reviewed:** 2026-12-01  
 **Repository:** [syedfahadiqbal7/VOICEASSISTANT](https://github.com/syedfahadiqbal7/VOICEASSISTANT)  
-**Status branch:** `feature/webrtc-command-bridge`  
-**Current implementation commit:** `2a94ff63eeec8fc7340426161fffa686f47b7da2`  
-**Overall status:** Hardened development build; cross-network WebRTC command transport is implemented in draft PRs but is not yet production-certified.
+**Status branch:** `feature/security-authorized-scope-foundation`  
+**Current implementation commit:** `140df0c56f41af64755d7cb31a78f668b784f737`  
+**Overall status:** Hardened development build; WebRTC command transport and the first security authorization-scope/persistence foundation are implemented in draft PRs but are not yet production-certified.
 
 > This document is the operational status record. It distinguishes source implementation, automated CI validation, and real-environment acceptance. A feature is not called production-ready merely because its code or CI job exists.
 
@@ -14,7 +14,7 @@ Voice Assistant is a local-first Windows desktop AI agent with a Flutter compani
 
 The existing product foundation is substantially implemented: desktop agent, planning and guarded execution, plugin/skill system, scheduling, encrypted local data and recovery, mobile API/client, device identity/RBAC, QR pairing, approvals, and automated validation.
 
-The current active development stream is cross-network connectivity. WebRTC peer transport, device-bound authorization and a bounded command bridge are implemented across two stacked draft PRs. The latest change addresses mobile cleanup after failed authorization and duplicate initial refresh requests. Its CI run is still in progress at the time of this update.
+The current active development stream adds the on-prem Application Security & Compliance foundation in draft PR #87, stacked on the WebRTC command bridge. It now includes immutable time-bounded authorization scopes, encrypted engagement persistence, revocation records and a hash-linked audit chain. Strict persisted-record/event validation and malformed-record regression tests were added and passed the latest full CI run. The store is not yet wired to authenticated approval/RBAC or scanner execution.
 
 ### At-a-glance
 
@@ -28,7 +28,7 @@ The current active development stream is cross-network connectivity. WebRTC peer
 | Direct mobile WebSocket companion | Implemented | Physical Android/iOS and real LAN/VPN testing remain |
 | Device pairing, identity, RBAC and approval routing | Implemented | Multi-device physical acceptance and signed distribution remain |
 | Remote QR / WebRTC signaling and peer transport | Implemented in draft PRs | TURN deployment and real cellular/CGNAT acceptance remain |
-| WebRTC command bridge | Implemented in draft PR #86 | Latest change CI pending; security and physical-device acceptance remain |
+| WebRTC command bridge | Implemented in draft PR #86 | CI passed on PR #87 validation chain; security and physical-device acceptance remain |
 | Observability and CI | Implemented | Load/performance tests, monitoring operations and release certification remain |
 | Production packaging and distribution | Partial | Windows installer and production-signed Android/iOS packages remain |
 
@@ -113,7 +113,7 @@ The current implementation is tracked in two stacked draft pull requests:
 
 **Important remaining boundary:** TURN service deployment and real separate-network tests (including cellular, CGNAT, double NAT, restrictive networks, TURN/TCP and TURN/TLS) have not yet been certified. A successful CI build cannot prove NAT traversal on physical networks.
 
-### 2.7 Latest WebRTC lifecycle adjustment
+### 2.7 Application Security & Compliance — authorization foundation (draft PR #87)\n\n- `security/scan_scope.py`: immutable, time-bounded scan authorization scope with explicit scan types, domain/wildcard, IP/CIDR and repository-root restrictions; production targets denied unless explicitly authorized.\n- `security/engagement_store.py`: encrypted atomic persistence, duplicate engagement rejection, retrieval/listing, revocation and append-only hash-linked audit events.\n- Strict validation of persisted scope collections, event schema/types/timestamps, duplicate IDs and revocation metadata; malformed or tampered data fails closed.\n- Regression coverage includes encrypted reload, duplicate IDs, revocation/idempotency, expired authorization, tampered audit chain, wrong encryption key and malformed persisted records/events.\n\n**Security boundary:** this is not authorizer identity proof, signed approval verification, workspace membership/RBAC, scanner execution, DNS pinning, egress filtering or worker sandboxing. The hash chain detects unauthorized modification without a recomputed valid chain; it is not tamper-proof against an attacker able to rewrite data and recompute hashes with access to the encryption key.\n\n### 2.8 Latest WebRTC lifecycle adjustment
 
 Commit `2a94ff63eeec8fc7340426161fffa686f47b7da2` changes the mobile WebSocket service so that:
 
@@ -121,29 +121,26 @@ Commit `2a94ff63eeec8fc7340426161fffa686f47b7da2` changes the mobile WebSocket s
 - The failed relay peer is disconnected instead of being left active.
 - Duplicate initial session/schedule/history refresh requests are removed; the normal local WebSocket connected handler remains responsible for initial refresh.
 
-This is a source change committed to the PR #86 branch. Its CI is not yet confirmed successful.
+This is a source change committed to the PR #86 branch. Subsequent validation chain is green; physical network acceptance remains outstanding.
 
 ## 3. Automated validation record
 
-### 3.1 Latest completed successful validation before the current commit
+### 3.1 Latest completed successful validation — PR #87 head
 
-[CI run #46610490470](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46610490470) — commit `53788400b2565212dfefa7db7b82cf087686768c`:
+[CI run #46648572812](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46648572812) — commit `140df0c56f41af64755d7cb31a78f668b784f737`:
 
 | Job | Result |
 |---|---|
 | Python tests (Windows) | Passed |
 | Flutter validation and Android APK build | Passed |
 | iOS simulator validation (unsigned) | Passed |
+| Publish GitHub Release | Skipped (not a release workflow) |
 
-The Android job initially encountered an external Maven Central HTTP 429 rate limit, then passed on retry. This was a dependency-download rate-limit event, not evidence of an application-code failure.
+This run includes the engagement-store strict validation and malformed-record regression tests. The prior run on the intermediate commit was cancelled after a newer commit triggered a replacement run; the latest run above is the authoritative result.
 
-### 3.2 Current validation — live status
+### 3.2 Current validation status
 
-The latest PR #86 branch head includes the WebRTC lifecycle fix plus the new implementation documents and README corrections. Its CI is triggered automatically on the current head. Use the live [PR #86 Checks](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/86) view for the authoritative current result.
-
-Earlier runs on intermediate commits were cancelled when newer commits were pushed; those cancellations are not test failures. The last fully confirmed successful run remains [CI run #46610490470](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46610490470) on commit `53788400b2565212dfefa7db7b82cf087686768c`.
-
-**Required next action:** wait for all jobs on the latest PR head to finish. If any job fails, inspect its logs, fix the underlying issue, commit the correction and wait for the new CI run before proceeding.
+The latest PR #87 implementation commit has green automated CI. The documentation updates now being prepared must also pass CI. CI does not replace physical Android/iOS, Windows target-machine, TURN/CGNAT or production security acceptance.
 
 ### 3.3 Historical baseline
 
@@ -172,7 +169,7 @@ PR #86 depends on PR #85 as its base. Keep both draft until implementation revie
 
 ### P0 — Complete current WebRTC CI and code review
 
-- [ ] Wait for CI run #46624511524 to finish.
+- [x] Validate PR #87 implementation commit `140df0c` — [CI run #46648572812](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46648572812) passed all required jobs.
 - [ ] Investigate and fix any failing job; wait for the resulting CI to finish.
 - [ ] Review authorization failure, disconnect, peer-failed, DataChannel-close and desktop shutdown cleanup.
 - [ ] Verify device revocation and session expiry invalidate the command bridge promptly.
