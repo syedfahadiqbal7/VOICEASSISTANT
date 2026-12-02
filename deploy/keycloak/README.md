@@ -19,7 +19,8 @@ This deployment is an on-prem identity-provider foundation. It intentionally bin
 
 The imported realm defines:
 - `voiceassistant-api`: API audience/resource identifier.
-- `voiceassistant-mobile`: public OIDC client using Authorization Code + PKCE S256.
+- `voiceassistant-mobile`: public OIDC client using Authorization Code + PKCE S256; redirect URI `com.voiceassistant.mobile:/oauth2redirect`.
+- `voiceassistant-desktop`: public OIDC client using Keycloak Device Authorization Grant; desktop access tokens remain memory-only. Enable the Device Authorization Grant flow for this client.
 - `voiceassistant-scanner-worker`: confidential client with service accounts enabled.
 - Least-privilege realm roles for platform administration, workspace ownership, approval, operation, viewing and scanner execution.
 
@@ -31,6 +32,7 @@ Set these values in the API process environment (not in source control):
 - `VOICEASSISTANT_OIDC_ISSUER=https://<your-host>/realms/voiceassistant`
 - `VOICEASSISTANT_OIDC_AUDIENCE=voiceassistant-api`
 - `VOICEASSISTANT_OIDC_CLIENT_ID=voiceassistant-api`
+- `VOICEASSISTANT_OIDC_ALLOWED_AZP=voiceassistant-mobile,voiceassistant-desktop` (only list explicitly registered interactive clients)
 - `VOICEASSISTANT_OIDC_WORKER_CLIENT_ID=voiceassistant-scanner-worker`
 - `VOICEASSISTANT_SECURITY_ENGAGEMENT_STORE=<protected-data-dir>/security-engagements.json`
 - `VOICEASSISTANT_SECURITY_CONTROL_STORE=<protected-data-dir>/security-control-plane.json`
@@ -78,3 +80,41 @@ The worker runs containers with `--network none`, `--pull=never`, a read-only ro
 - Do not expose the database or Docker socket to the API container.
 - DAST/network scanning remains disabled until a dedicated egress proxy, DNS/IP pinning, redirect revalidation and target firewall policy are deployed and tested.
 - This template does not create users, issue real authorization approvals, provision TLS certificates or deploy infrastructure automatically. Complete those operator-controlled steps before enabling the security API.
+
+
+## Security workspace clients
+
+### Mobile (Authorization Code + PKCE)
+
+Build the Flutter application with the following compile-time values. The API URL must include the `/security` prefix and use a trusted HTTPS certificate:
+
+```powershell
+flutter build apk --release `
+  --dart-define=SECURITY_OIDC_ISSUER=https://sso.example.internal/realms/voiceassistant `
+  --dart-define=SECURITY_OIDC_CLIENT_ID=voiceassistant-mobile `
+  --dart-define=SECURITY_API_BASE_URL=https://voiceassistant.example.internal/security
+```
+
+The iOS build uses the same values. The app uses the registered custom-scheme redirect URI, native system-browser authorization, PKCE, secure storage for access/refresh tokens, refresh-token rotation and local sign-out. Never use an HTTP API URL or disable certificate validation.
+
+### Windows desktop (Device Authorization Grant)
+
+Set these environment variables for the VoiceAssistant desktop process:
+
+- `VOICEASSISTANT_OIDC_ISSUER=https://sso.example.internal/realms/voiceassistant`
+- `VOICEASSISTANT_OIDC_DESKTOP_CLIENT_ID=voiceassistant-desktop`
+- `VOICEASSISTANT_SECURITY_API_URL=https://voiceassistant.example.internal/security`
+- Optionally set `REQUESTS_CA_BUNDLE` to the trusted internal CA PEM bundle.
+
+Open **Security Workspace** in the desktop toolbar. The client opens Keycloak's verification page and displays the one-time user code. The desktop access token is held in memory only and discarded on sign-out or window close. No password or client secret is embedded in the desktop app.
+
+### Workspace and approval lifecycle
+
+1. A platform administrator creates a workspace and assigns distinct verified human identities as operators and approvers.
+2. An operator submits an authorization request containing the engagement, change reference, start/expiry, repository roots, scan types and justification.
+3. A different workspace approver approves or rejects the exact immutable scope. Self-approval is denied server-side.
+4. The requester activates the approved engagement. The approval response carries the exact scope fingerprinted at request time; any altered scope is rejected.
+5. An operator submits Semgrep, Gitleaks or Trivy against a repository root within the approved scope. The worker revalidates authorization before claim and during execution.
+6. Workspace members view job status and normalized findings; an approver can revoke the engagement. Queued jobs are blocked and running jobs receive cancellation.
+
+The UI currently exposes repository-only scanner operations. Web/API DAST remains disabled until the separate network egress safety controls are deployed.
