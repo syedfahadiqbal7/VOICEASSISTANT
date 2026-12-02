@@ -36,10 +36,14 @@ Set these values in the API process environment (not in source control):
 - `VOICEASSISTANT_OIDC_WORKER_CLIENT_ID=voiceassistant-scanner-worker`
 - `VOICEASSISTANT_SECURITY_ENGAGEMENT_STORE=<protected-data-dir>/security-engagements.json`
 - `VOICEASSISTANT_SECURITY_CONTROL_STORE=<protected-data-dir>/security-control-plane.json`
+- `VOICEASSISTANT_SECURITY_DATA_DIR=<protected-data-dir>`
+- `VOICEASSISTANT_SECURITY_EVIDENCE_DIR=<protected-data-dir>/evidence`
+- `VOICEASSISTANT_DATA_KEY=<32-byte-hex-key>` from the protected OS secret store; never store it beside the encrypted files.
 
 The API routes reject non-HTTPS requests. If TLS terminates at a reverse proxy, configure Uvicorn's trusted proxy IP list narrowly; never trust arbitrary forwarded headers.
 
 The API exposes these OIDC-protected routes:
+- `GET /security/me`, `GET /security/workspaces`, `GET /security/workspaces/{id}/members`, and `GET /security/workspaces/{id}/approvals` — verified identity and workspace-scoped read models. Approval records include the exact scope used by the requester to activate the approved engagement.
 - `POST /security/workspaces` — platform administrator creates a workspace.
 - `POST /security/workspaces/{id}/members` — owner adds a member by presenting that member's own verified OIDC access token (not a caller-supplied subject string).
 - `POST /security/approvals`, `POST /security/approvals/{id}/approve`, `POST /security/approvals/{id}/reject` — two-person, scope-fingerprint-bound approvals.
@@ -58,7 +62,7 @@ On the dedicated Docker worker host, configure:
 - `VOICEASSISTANT_SECURITY_DATA_DIR` pointing to the same encrypted engagement/control-store location, with the same data-protection key access as the API.
 - `VOICEASSISTANT_SECURITY_EVIDENCE_DIR`, `VOICEASSISTANT_SEMGREP_IMAGE`, `VOICEASSISTANT_GITLEAKS_IMAGE`, `VOICEASSISTANT_TRIVY_IMAGE`, `VOICEASSISTANT_SCANNER_RULES_DIR` and `VOICEASSISTANT_TRIVY_CACHE_DIR`.
 
-Preload the digest-pinned images before disconnecting the scanner host from outbound network access. Populate and review local rules and the Trivy database. Start the service with `python security_worker_cli.py`. The worker obtains short-lived Keycloak client-credentials tokens, verifies the dedicated service-account identity, polls only queued job IDs, rechecks authorization during execution and kills a running container when approval is revoked. The API accepts human access tokens only from the `voiceassistant-mobile` authorized party by default; change the verifier configuration deliberately if another interactive OIDC client is introduced. Run it under a dedicated OS account with access only to the scanner source roots and its own evidence directory.
+Preload the digest-pinned images before disconnecting the scanner host from outbound network access. Populate and review local rules and the Trivy database. Start the service with `python security_worker_cli.py`. The worker obtains short-lived Keycloak client-credentials tokens, verifies the dedicated service-account identity, polls only queued job IDs, rechecks authorization during execution and kills a running container when approval is revoked. The API accepts human access tokens only from the explicitly configured `VOICEASSISTANT_OIDC_ALLOWED_AZP` interactive clients; the default remains `voiceassistant-mobile`. Run it under a dedicated OS account with access only to the scanner source roots and its own evidence directory.
 
 ## Scanner worker configuration
 
@@ -106,7 +110,7 @@ Set these environment variables for the VoiceAssistant desktop process:
 - `VOICEASSISTANT_SECURITY_API_URL=https://voiceassistant.example.internal/security`
 - Optionally set `REQUESTS_CA_BUNDLE` to the trusted internal CA PEM bundle.
 
-Open **Security Workspace** in the desktop toolbar. The client opens Keycloak's verification page and displays the one-time user code. The desktop access token is held in memory only and discarded on sign-out or window close. No password or client secret is embedded in the desktop app.
+Open **Security Workspace** in the desktop toolbar. The client opens Keycloak's verification page and displays the one-time user code. For adding a workspace member, the owner starts a separate device authorization so the new member authenticates as themselves; if the browser has an existing Keycloak session, sign out first or use a separate browser profile. The desktop access token is held in memory only and discarded on sign-out or window close. No password or client secret is embedded in the desktop app.
 
 ### Workspace and approval lifecycle
 
@@ -118,3 +122,6 @@ Open **Security Workspace** in the desktop toolbar. The client opens Keycloak's 
 6. Workspace members view job status and normalized findings; an approver can revoke the engagement. Queued jobs are blocked and running jobs receive cancellation.
 
 The UI currently exposes repository-only scanner operations. Web/API DAST remains disabled until the separate network egress safety controls are deployed.
+
+
+The TLS reverse-proxy example is at `deploy/keycloak/nginx/keycloak.conf.example`. Replace its hostname and certificate paths, validate the configuration, and ensure the Keycloak loopback listener is reachable only from that proxy. The `.env.example` is a placeholder only; replace image references with verified immutable digests and generate all secrets independently. Scanner host deployment and real-environment acceptance are documented in `deploy/security-worker/README.md`.
