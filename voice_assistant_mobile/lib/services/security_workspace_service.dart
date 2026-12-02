@@ -223,6 +223,15 @@ class SecurityWorkspaceService {
   Future<List<Map<String, dynamic>>> members(String id) async =>
       _items(await _request('GET', '/workspaces/${Uri.encodeComponent(id)}/members'), 'members');
 
+  Future<void> updateMemberRole(String workspaceId, String subject, String role) async =>
+      _request('POST',
+          '/workspaces/${Uri.encodeComponent(workspaceId)}/members/${Uri.encodeComponent(subject)}/role',
+          body: {'role': role});
+
+  Future<void> removeMember(String workspaceId, String subject) async =>
+      _request('POST',
+          '/workspaces/${Uri.encodeComponent(workspaceId)}/members/${Uri.encodeComponent(subject)}/remove');
+
   Future<List<Map<String, dynamic>>> approvals(String id, {String? status}) async =>
       _items(await _request('GET', '/workspaces/${Uri.encodeComponent(id)}/approvals',
           query: status == null ? null : {'status': status}), 'approvals');
