@@ -3,7 +3,7 @@
 **Last reviewed:** 2026-12-02  
 **Repository:** [syedfahadiqbal7/VOICEASSISTANT](https://github.com/syedfahadiqbal7/VOICEASSISTANT)  
 **Status branch:** `feature/security-p1-mobile-workspace`  
-**Current implementation commit:** `213fa3bee8fd225902459300ea3b9ef8e9489ee5`  
+**Current implementation commit:** `f75e941c020f7df7878ed908268dc728598366d5`  
 **Overall status:** Hardened development build; Security & Compliance P1 backend, mobile PKCE client, Windows desktop workspace UI, authenticated workspace/approval APIs and deployment runbooks are implemented in the P1 draft branch. CI for the P1 head and live on-prem provisioning/acceptance remain to be verified.
 
 > This document is the operational status record. It distinguishes source implementation, automated CI validation, and real-environment acceptance. A feature is not called production-ready merely because its code or CI job exists.
@@ -118,8 +118,8 @@ The current implementation is tracked in two stacked draft pull requests:
 
 - PR #87/#88 provide the security scope, encrypted engagement store, Keycloak OIDC verification, workspace RBAC, two-person approvals, fail-closed admission and isolated Semgrep/Gitleaks/Trivy worker backend.
 - P1 branch `feature/security-p1-mobile-workspace` adds authenticated `GET /me`, workspace, membership and approval read APIs; approval records now return the exact stored scope required for safe requester-side engagement activation.
-- Flutter adds native Keycloak Authorization Code + PKCE, platform secure token storage, refresh handling, Android/iOS callback registration, and a Security workspace screen for workspace selection, member visibility, approval/rejection, engagement activation/revocation, scan submission, job status and evidence findings.
-- Windows desktop adds a native Security workspace window using Keycloak Device Authorization Grant. Access tokens remain memory-only. Owners add members through a separate verified device authorization; no caller-supplied subject or pasted token is required.
+- Flutter adds native Keycloak Authorization Code + PKCE, platform secure token storage, refresh handling, Android/iOS callback registration, and a Security workspace screen for workspace selection, member visibility/role changes/removal, approval/rejection, engagement activation/revocation, scan submission, job status and evidence findings.
+- Windows desktop adds a native Security workspace window using Keycloak Device Authorization Grant. Access tokens remain memory-only. Owners add members through a separate verified device authorization and can change/remove member roles; no caller-supplied subject or pasted token is required.
 - Keycloak realm import now defines the PKCE mobile client and desktop device-flow client. API accepts only the explicitly configured interactive `VOICEASSISTANT_OIDC_ALLOWED_AZP` values.
 - Added TLS reverse-proxy example, secret-free Keycloak environment template, scanner worker deployment/acceptance runbook, and API/control-plane regression tests for workspace isolation and scope read models.
 - Repository scanning remains limited to explicitly authorized local repository roots and offline Semgrep/Gitleaks/Trivy containers. DAST/network scanning is not enabled.
