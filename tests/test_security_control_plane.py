@@ -480,6 +480,8 @@ def test_security_workspace_read_apis_expose_only_authenticated_members(tmp_path
         def verify(self, token):
             if token == "viewer-token":
                 return viewer
+            if token == "admin-token":
+                return admin
             if token == "outsider-token":
                 return principal("outsider")
             raise IdentityError("invalid token")
@@ -498,9 +500,25 @@ def test_security_workspace_read_apis_expose_only_authenticated_members(tmp_path
     approvals = client.get("/security/workspaces/workspace-a/approvals", headers=headers).json()["approvals"]
     assert len(approvals) == 1
     assert approvals[0]["scope"]["engagement_id"] == "eng-001"
+    owner_headers = {"Authorization": "Bearer admin-token"}
+    changed = client.post(
+        "/security/workspaces/workspace-a/members/viewer-api/role",
+        headers=owner_headers, json={"role": "security_operator"},
+    )
+    assert changed.status_code == 200 and changed.json()["role"] == "security_operator"
+    removed = client.post(
+        "/security/workspaces/workspace-a/members/viewer-api/remove",
+        headers=owner_headers,
+    )
+    assert removed.status_code == 200 and removed.json()["removed"] is True
     outsider = {"Authorization": "Bearer outsider-token"}
     assert client.get("/security/workspaces", headers=outsider).json()["workspaces"] == []
     assert client.get("/security/workspaces/workspace-a/approvals", headers=outsider).status_code == 403
+    denied = client.post(
+        "/security/workspaces/workspace-a/members/operator-1/role",
+        headers=headers, json={"role": "security_viewer"},
+    )
+    assert denied.status_code == 403
 
 
 def test_workspace_owner_can_manage_member_roles_but_cannot_change_or_remove_owner(tmp_path, monkeypatch):
