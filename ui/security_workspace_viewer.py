@@ -138,7 +138,7 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
         if response.status_code < 200 or response.status_code >= 300:
             if response.status_code == 401:
                 self.token = None
-            self.refresh_token = None
+                self.refresh_token = None
             raise RuntimeError(body.get("detail", f"Security API returned HTTP {response.status_code}"))
         return body
 
@@ -227,7 +227,6 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
                 selected = workspaces[0]["workspace_id"] if workspaces else None
             members, approvals, jobs = [], [], []
             if selected:
-                q = requests  # keep all API calls through the authenticated helper
                 members = self._request("GET", f"/workspaces/{selected}/members").get("members", [])
                 approvals = self._request("GET", f"/workspaces/{selected}/approvals").get("approvals", [])
                 jobs = self._request("GET", f"/workspaces/{selected}/scans").get("jobs", [])
@@ -325,6 +324,7 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
             # is never displayed, copied, persisted or logged by this client.
             member_auth = self._device_login()
             member_token = member_auth["access_token"]
+            self._refresh_access_token()
             response = requests.post(
                 self.api + f"/workspaces/{workspace_id}/members",
                 json={"member_access_token": member_token, "role": role},
