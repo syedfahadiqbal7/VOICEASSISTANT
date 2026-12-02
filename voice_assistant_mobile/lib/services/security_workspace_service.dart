@@ -52,6 +52,21 @@ class SecurityWorkspaceService {
         expiry > DateTime.now().millisecondsSinceEpoch + 30000;
   }
 
+  /// Restore a secure session, refreshing the access token when needed.
+  Future<bool> restoreSession() async {
+    final token = await _storage.read(key: 'security_access_token');
+    final refresh = await _storage.read(key: 'security_refresh_token');
+    if ((token == null || token.isEmpty) && (refresh == null || refresh.isEmpty)) {
+      return false;
+    }
+    try {
+      await _accessToken();
+      return true;
+    } on SecurityWorkspaceException {
+      return false;
+    }
+  }
+
   Future<void> signIn() async {
     if (!configured) {
       throw const SecurityWorkspaceException(
