@@ -234,6 +234,7 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
         row = ctk.CTkFrame(self.content)
         row.pack(fill="x", padx=8, pady=(18, 4))
         self._section("Authorization approvals")
+        ctk.CTkButton(row, text="Add member (verified sign-in)", command=self.add_member).pack(side="left", padx=6, pady=6)
         ctk.CTkButton(row, text="Request scan authorization", command=self.request_approval).pack(side="left", padx=6, pady=6)
         for approval in self.approvals:
             card = ctk.CTkFrame(self.content)
@@ -274,6 +275,34 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
             return
         self._background(lambda: self._request("POST", "/workspaces",
             {"workspace_id": workspace_id.strip(), "name": name.strip()}), lambda _: self.refresh())
+
+    def add_member(self):
+        if not self.workspace_id:
+            return
+        role = simpledialog.askstring(
+            "Workspace membership",
+            "Assign role: workspace_viewer, security_viewer, security_operator, or security_approver",
+            parent=self,
+        )
+        if role not in {"workspace_viewer", "security_viewer", "security_operator", "security_approver"}:
+            return
+        workspace_id = self.workspace_id
+        def enroll():
+            # A second person completes Keycloak Device Authorization in their
+            # own browser. Their bearer token is passed directly to the API and
+            # is never displayed, copied, persisted or logged by this client.
+            member_token = self._device_login()
+            response = requests.post(
+                self.api + f"/workspaces/{workspace_id}/members",
+                json={"member_access_token": member_token, "role": role},
+                headers={"Authorization": "Bearer " + self.token, "Accept": "application/json"},
+                timeout=20, verify=self.ca_bundle,
+            )
+            body = response.json() if response.content else {}
+            if response.status_code < 200 or response.status_code >= 300:
+                raise RuntimeError(body.get("detail", f"Member enrollment failed (HTTP {response.status_code})"))
+            return body
+        self._background(enroll, lambda _: self.refresh())
 
     def request_approval(self):
         if not self.workspace_id:
