@@ -113,18 +113,17 @@ The current implementation is tracked in two stacked draft pull requests:
 
 **Important remaining boundary:** TURN service deployment and real separate-network tests (including cellular, CGNAT, double NAT, restrictive networks, TURN/TCP and TURN/TLS) have not yet been certified. A successful CI build cannot prove NAT traversal on physical networks.
 
-### 2.7 Application Security & Compliance — authorization and scanner foundation (draft PRs #87 and #88)
+### 2.7 Application Security & Compliance — P1 productization branch
 
-- PR #87 adds immutable, time-bounded authorization scopes with explicit scan types, domain/wildcard, IP/CIDR and repository-root restrictions; production targets are denied unless explicitly authorized.
-- PR #87 adds encrypted engagement persistence, revocation records and a validated hash-linked audit chain.
-- PR #88 adds Keycloak OIDC RS256/JWKS verification, issuer/audience/expiry checks, verified human email identities, and a separate scanner service-account identity.
-- PR #88 adds workspace ownership/membership RBAC, one-person-one-approval separation, immutable scope-fingerprint-bound approvals, encrypted control-plane state and audit events.
-- PR #88 binds scan admission to workspace, approved engagement, scanner/type mapping, target root, expiry and revocation. Revocation blocks queued jobs and requests cancellation of running jobs.
-- PR #88 adds a dedicated Docker worker for Semgrep, Gitleaks and Trivy using digest-pinned preloaded images, no network, read-only mounts/filesystem, dropped capabilities, no-new-privileges and bounded CPU/memory/PIDs/time/output.
-- Normalized, encrypted findings are workspace-scoped; raw scanner output is discarded to avoid retaining secret material.
-- CI run [#46668472469](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46668472469) passed the Windows Python regression suite, Linux security worker/package, Flutter analysis/tests, Android APK build and unsigned iOS simulator build.
+- PR #87/#88 provide the security scope, encrypted engagement store, Keycloak OIDC verification, workspace RBAC, two-person approvals, fail-closed admission and isolated Semgrep/Gitleaks/Trivy worker backend.
+- P1 branch `feature/security-p1-mobile-workspace` adds authenticated `GET /me`, workspace, membership and approval read APIs; approval records now return the exact stored scope required for safe requester-side engagement activation.
+- Flutter adds native Keycloak Authorization Code + PKCE, platform secure token storage, refresh handling, Android/iOS callback registration, and a Security workspace screen for workspace selection, member visibility, approval/rejection, engagement activation/revocation, scan submission, job status and evidence findings.
+- Windows desktop adds a native Security workspace window using Keycloak Device Authorization Grant. Access tokens remain memory-only. Owners add members through a separate verified device authorization; no caller-supplied subject or pasted token is required.
+- Keycloak realm import now defines the PKCE mobile client and desktop device-flow client. API accepts only the explicitly configured interactive `VOICEASSISTANT_OIDC_ALLOWED_AZP` values.
+- Added TLS reverse-proxy example, secret-free Keycloak environment template, scanner worker deployment/acceptance runbook, and API/control-plane regression tests for workspace isolation and scope read models.
+- Repository scanning remains limited to explicitly authorized local repository roots and offline Semgrep/Gitleaks/Trivy containers. DAST/network scanning is not enabled.
 
-**Not yet complete or production-certified:** no Security workspace user interface or mobile Keycloak login flow is integrated; Keycloak, reverse-proxy TLS, service-account credentials, scanner image digests, Semgrep rules and offline Trivy database remain operator-provisioned; real repositories have not yet been scanned in the target on-prem environment. Network/DAST scanning remains deliberately disabled pending a dedicated egress proxy, DNS/IP pinning, redirect revalidation and target firewall controls. The hash chain is tamper-evident, not proof against an attacker able to rewrite the store and recompute hashes with the encryption key.
+**P1 environment acceptance still required:** install a verified Keycloak/PostgreSQL image by immutable digest; provision real secrets and verified TLS certificates; configure trusted proxy forwarding; create and verify real users/roles; provision the scanner service-account secret; provision reviewed Semgrep rules, pinned scanner image digests and a current offline Trivy database; validate shared encrypted-store locking and permissions; run real authorized test-repository scans and revocation drills; complete Android/iOS physical-device and Windows desktop acceptance. These require the target on-prem host, trusted CA, organizational identities, approved test repository and secret-store access; none are fabricated or embedded in source control.
 
 ### 2.8 Latest WebRTC lifecycle adjustment
 
@@ -225,12 +224,11 @@ PR #86 depends on PR #85. PR #87 is stacked on PR #86, and PR #88 is stacked on 
 - [ ] Run backup/restore and key-recovery drills with documented operator steps.
 - [ ] Conduct independent security review / penetration testing before internet-facing production use.
 
-### P4 — Security workspace productization and release engineering
+### P4 — Security workspace production acceptance and release engineering
 
-- [ ] Integrate a human-facing Security workspace UI with Keycloak Authorization Code + PKCE login, workspace/membership views, authorization scope builder, approval queue, scan submission/status and findings/evidence views.
-- [ ] Provision and validate on-prem Keycloak, PostgreSQL, TLS reverse proxy, worker credentials and protected shared persistence/evidence storage.
-- [ ] Pin and preload approved Semgrep/Gitleaks/Trivy image digests; provision reviewed rules and an offline Trivy database; execute real authorized repository scans and verify findings/redaction/evidence.
-- [ ] Complete scanner worker isolation review, revocation/cancellation drills, storage permission review and independent security assessment.
+- [ ] Provision and validate on-prem Keycloak/PostgreSQL, trusted TLS reverse proxy, real user/role assignments, worker credentials and protected shared persistence/evidence storage.
+- [ ] Pin and preload approved Semgrep/Gitleaks/Trivy image digests; provision reviewed rules and a current offline Trivy database; execute real authorized repository scans and verify findings/redaction/evidence.
+- [ ] Complete Android/iOS physical-device and Windows desktop acceptance, scanner worker isolation review, revocation/cancellation drills, storage permission review and independent security assessment.
 - [ ] Keep network/DAST scans disabled until egress proxy, DNS/IP pinning, redirect validation and firewall acceptance are implemented.
 
 - [ ] The approved Application Security & Compliance workstream is partially implemented in draft PRs #87–#88: authorization, OIDC/RBAC, approvals and isolated Semgrep/Gitleaks/Trivy repository scanning backend exist; user-facing UX, live deployment, real scans, dynamic/desktop testing, PCI DSS v4.0.1 evidence and remediation/retest workflow remain.
