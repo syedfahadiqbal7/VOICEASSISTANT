@@ -231,7 +231,7 @@ class SecurityControlPlane:
                 records.append({key: item[key] for key in (
                     "approval_id", "engagement_id", "requested_by", "requested_email",
                     "justification", "status", "requested_at", "approved_by",
-                    "approved_email", "approved_at", "decision_reason", "consumed",
+                    "approved_email", "approved_at", "decision_reason", "consumed", "scope",
                 ) if key in item})
             return records[-limit:]
 
@@ -284,6 +284,16 @@ class SecurityControlPlane:
                 "approval_id": approval_id, "workspace_id": scope.workspace_id,
                 "engagement_id": scope.engagement_id, "scope_fingerprint": fingerprint,
                 "requested_by": principal.subject, "requested_email": principal.email,
+                "scope": {
+                    "workspace_id": scope.workspace_id, "engagement_id": scope.engagement_id,
+                    "authorization_reference": scope.authorization_reference,
+                    "starts_at": scope.starts_at.isoformat(), "expires_at": scope.expires_at.isoformat(),
+                    "allowed_scan_types": list(scope.allowed_scan_types),
+                    "allowed_domains": list(scope.allowed_domains),
+                    "allowed_networks": list(scope.allowed_networks),
+                    "repository_roots": list(scope.repository_roots),
+                    "allow_production": scope.allow_production,
+                },
                 "justification": justification.strip(), "status": "pending",
                 "requested_at": datetime.now(timezone.utc).isoformat(),
                 "approved_by": None, "approved_at": None, "consumed": False,
