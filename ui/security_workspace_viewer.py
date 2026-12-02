@@ -378,7 +378,7 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
             return
         engagement = simpledialog.askstring("Scan authorization", "Engagement ID:", parent=self)
         reference = simpledialog.askstring("Scan authorization", "Change / authorization reference:", parent=self)
-        root = simpledialog.askstring("Scan authorization", "Absolute repository root path:", parent=self)
+        root = simpledialog.askstring("Scan authorization", "Absolute repository root path on scanner worker host:", parent=self)
         justification = simpledialog.askstring("Scan authorization", "Business justification:", parent=self)
         if not all((engagement, reference, root, justification)):
             return
