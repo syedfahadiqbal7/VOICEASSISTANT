@@ -2,9 +2,9 @@
 
 **Last reviewed:** 2026-12-02  
 **Repository:** [syedfahadiqbal7/VOICEASSISTANT](https://github.com/syedfahadiqbal7/VOICEASSISTANT)  
-**Status branch:** `feature/security-oidc-rbac-scanner-platform`  
-**Current implementation commit:** `203369a45c108996c0f29630f3818c14276d9330`  
-**Overall status:** Hardened development build; WebRTC command transport and the first on-prem Security & Compliance backend slice (OIDC, workspace RBAC, two-person approvals, fail-closed scan admission and isolated repository scanners) are implemented in stacked draft PRs. Automated CI is green; UI integration, deployment and real-environment acceptance remain.
+**Status branch:** `feature/security-p1-mobile-workspace`  
+**Current implementation commit:** `213fa3bee8fd225902459300ea3b9ef8e9489ee5`  
+**Overall status:** Hardened development build; Security & Compliance P1 backend, mobile PKCE client, Windows desktop workspace UI, authenticated workspace/approval APIs and deployment runbooks are implemented in the P1 draft branch. CI for the P1 head and live on-prem provisioning/acceptance remain to be verified.
 
 > This document is the operational status record. It distinguishes source implementation, automated CI validation, and real-environment acceptance. A feature is not called production-ready merely because its code or CI job exists.
 
@@ -14,7 +14,7 @@ Voice Assistant is a local-first Windows desktop AI agent with a Flutter compani
 
 The existing product foundation is substantially implemented: desktop agent, planning and guarded execution, plugin/skill system, scheduling, encrypted local data and recovery, mobile API/client, device identity/RBAC, QR pairing, approvals, and automated validation.
 
-The active development stream extends draft PR #87 with draft PR #88, stacked on the WebRTC command bridge. PR #88 adds Keycloak OIDC verification for verified human identities and a dedicated scanner service account, workspace ownership/membership RBAC, scope-fingerprint-bound two-person approvals, encrypted control-plane state and audit events, scanner-job admission/revocation, and a dedicated Docker-isolated Semgrep/Gitleaks/Trivy worker. Latest CI run #726 passed Windows Python, Linux worker, Flutter, Android and unsigned iOS validation. The backend is not yet a complete operator-facing product: Flutter/desktop Security workspace UX, live Keycloak/TLS provisioning, immutable scanner image/rule/database provisioning, real scan acceptance and independent security review remain.
+The active development stream extends draft PR #88 with draft PR #89, adding Flutter Authorization Code + PKCE, Windows desktop Device Authorization Grant, workspace/approval/scan-management UI, authenticated read APIs, and on-prem Keycloak/TLS/worker runbooks. Earlier backend CI run #726 passed. P1 branch CI and live Keycloak/TLS provisioning, immutable scanner image/rule/database provisioning, real scan acceptance and independent security review remain.
 
 ### At-a-glance
 
@@ -29,6 +29,7 @@ The active development stream extends draft PR #87 with draft PR #88, stacked on
 | Device pairing, identity, RBAC and approval routing | Implemented | Multi-device physical acceptance and signed distribution remain |
 | Remote QR / WebRTC signaling and peer transport | Implemented in draft PRs | TURN deployment and real cellular/CGNAT acceptance remain |
 | WebRTC command bridge | Implemented in draft PR #86 | CI passed on PR #87 validation chain; security and physical-device acceptance remain |
+| Application Security & Compliance P1 UX and OIDC clients | Implemented in draft PR #89 | P1 CI, live Keycloak/TLS deployment, real scans and physical-device acceptance remain |
 | Observability and CI | Implemented | Load/performance tests, monitoring operations and release certification remain |
 | Production packaging and distribution | Partial | Windows installer and production-signed Android/iOS packages remain |
 
