@@ -83,8 +83,8 @@ class SecurityWorkspaceService {
         promptValues: const ['login'],
       ),
     );
-    final token = result?.accessToken;
-    final expires = result?.accessTokenExpirationDateTime;
+    final token = result.accessToken;
+    final expires = result.accessTokenExpirationDateTime;
     if (token == null || token.isEmpty || expires == null) {
       throw const SecurityWorkspaceException(
         'Keycloak did not return a usable access token.',
@@ -95,14 +95,13 @@ class SecurityWorkspaceService {
       key: 'security_access_expiry_ms',
       value: expires.millisecondsSinceEpoch.toString(),
     );
-    if (result?.refreshToken != null) {
-      await _storage.write(
-        key: 'security_refresh_token',
-        value: result!.refreshToken!,
-      );
+    final refreshToken = result.refreshToken;
+    if (refreshToken != null) {
+      await _storage.write(key: 'security_refresh_token', value: refreshToken);
     }
-    if (result?.idToken != null) {
-      await _storage.write(key: 'security_id_token', value: result!.idToken!);
+    final idToken = result.idToken;
+    if (idToken != null) {
+      await _storage.write(key: 'security_id_token', value: idToken);
     }
   }
 
@@ -141,8 +140,8 @@ class SecurityWorkspaceService {
           scopes: const ['openid', 'profile', 'email'],
         ),
       );
-      token = result?.accessToken;
-      final expiresAt = result?.accessTokenExpirationDateTime;
+      token = result.accessToken;
+      final expiresAt = result.accessTokenExpirationDateTime;
       if (token == null || expiresAt == null) {
         throw const SecurityWorkspaceException('Keycloak refresh response was incomplete.');
       }
@@ -151,8 +150,9 @@ class SecurityWorkspaceService {
         key: 'security_access_expiry_ms',
         value: expiresAt.millisecondsSinceEpoch.toString(),
       );
-      if (result?.refreshToken != null) {
-        await _storage.write(key: 'security_refresh_token', value: result!.refreshToken!);
+      final rotatedRefreshToken = result.refreshToken;
+      if (rotatedRefreshToken != null) {
+        await _storage.write(key: 'security_refresh_token', value: rotatedRefreshToken);
       }
       return token;
     } catch (_) {
