@@ -142,6 +142,48 @@ class _SecurityWorkspaceScreenState extends State<SecurityWorkspaceScreen> {
     name.dispose();
   }
 
+  Future<void> _manageMember(Map<String, dynamic> member, String action) async {
+    if (_workspaceId == null) return;
+    final subject = member['subject'] as String;
+    if (action == 'role') {
+      final role = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Change workspace role'),
+          children: [
+            for (final value in ['workspace_viewer', 'security_viewer', 'security_operator', 'security_approver'])
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, value),
+                child: Text(value),
+              ),
+          ],
+        ),
+      );
+      if (role == null) return;
+      await _run(() async {
+        await _service.updateMemberRole(_workspaceId!, subject, role);
+        await _refresh();
+      });
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove workspace member?'),
+        content: Text('Remove ${member['email'] ?? subject} from this workspace?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _run(() async {
+      await _service.removeMember(_workspaceId!, subject);
+      await _refresh();
+    });
+  }
+
   Future<void> _requestApproval() async {
     if (_workspaceId == null) return;
     final engagement = TextEditingController(text: 'eng-${DateTime.now().millisecondsSinceEpoch}');
@@ -366,11 +408,29 @@ class _SecurityWorkspaceScreenState extends State<SecurityWorkspaceScreen> {
                       if (_workspaceId != null) ...[
                         const SizedBox(height: 12),
                         _sectionTitle('Workspace members', Icons.groups),
-                        ..._members.map((m) => ListTile(
-                          dense: true, leading: const Icon(Icons.person_outline),
-                          title: Text(m['email']?.toString().isNotEmpty == true ? m['email'] as String : m['subject'] as String),
-                          subtitle: Text('Role: ${m['role']}'),
-                        )),
+                        ..._members.map((m) {
+                          final owner = _workspaces.any((w) =>
+                              w['workspace_id'] == _workspaceId &&
+                              w['role'] == 'security_workspace_owner');
+                          final subject = m['subject'] as String;
+                          return ListTile(
+                            dense: true,
+                            leading: const Icon(Icons.person_outline),
+                            title: Text(m['email']?.toString().isNotEmpty == true
+                                ? m['email'] as String : subject),
+                            subtitle: Text('Role: ${m['role']}'),
+                            trailing: owner && subject != _identity?['subject']
+                                ? PopupMenuButton<String>(
+                                    tooltip: 'Manage member',
+                                    onSelected: (value) => _manageMember(m, value),
+                                    itemBuilder: (_) => const [
+                                      PopupMenuItem(value: 'role', child: Text('Change role')),
+                                      PopupMenuItem(value: 'remove', child: Text('Remove member')),
+                                    ],
+                                  )
+                                : null,
+                          );
+                        }),
                         const Divider(),
                         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                           _sectionTitle('Authorization approvals', Icons.fact_check),
