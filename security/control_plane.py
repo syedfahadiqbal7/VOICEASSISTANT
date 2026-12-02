@@ -267,6 +267,49 @@ class SecurityControlPlane:
             self._event(data, "workspace_member_added", self._human_subject(principal),
                         f"{workspace_id}:{member_subject}", role)
 
+    def update_member_role(self, principal: HumanPrincipal, workspace_id: str,
+                           member_subject: str, role: str) -> None:
+        """Allow only the verified workspace owner to change a non-owner member's role."""
+        self._human_subject(principal)
+        if not isinstance(member_subject, str) or not member_subject.strip() or len(member_subject) > 256:
+            raise ValueError("Member subject is invalid")
+        if role not in _ALLOWED_MEMBER_ROLES:
+            raise ValueError("Workspace membership role is invalid")
+        with self._state.locked() as data:
+            workspace = data["workspaces"].get(workspace_id)
+            if not workspace:
+                raise AdmissionDenied("Workspace does not exist")
+            self._require(workspace, principal, "security_workspace_owner")
+            if member_subject == workspace.get("owner_subject"):
+                raise AuthorizationDenied("Workspace owner role cannot be changed")
+            member = workspace.get("members", {}).get(member_subject)
+            if not isinstance(member, dict):
+                raise ValueError("Workspace member does not exist")
+            previous = member.get("role")
+            member["role"] = role
+            self._event(data, "workspace_member_role_changed", principal.subject,
+                        f"{workspace_id}:{member_subject}", f"{previous}->{role}")
+
+    def remove_member(self, principal: HumanPrincipal, workspace_id: str,
+                      member_subject: str) -> bool:
+        """Allow only the verified workspace owner to remove a non-owner member."""
+        self._human_subject(principal)
+        if not isinstance(member_subject, str) or not member_subject.strip() or len(member_subject) > 256:
+            raise ValueError("Member subject is invalid")
+        with self._state.locked() as data:
+            workspace = data["workspaces"].get(workspace_id)
+            if not workspace:
+                raise AdmissionDenied("Workspace does not exist")
+            self._require(workspace, principal, "security_workspace_owner")
+            if member_subject == workspace.get("owner_subject"):
+                raise AuthorizationDenied("Workspace owner cannot be removed")
+            if member_subject not in workspace.get("members", {}):
+                return False
+            del workspace["members"][member_subject]
+            self._event(data, "workspace_member_removed", principal.subject,
+                        f"{workspace_id}:{member_subject}")
+            return True
+
     def request_approval(self, principal: HumanPrincipal, scope: AuthorizedScanScope,
                          justification: str) -> str:
         self._human_subject(principal)
