@@ -32,7 +32,7 @@ class _SecurityWorkspaceScreenState extends State<SecurityWorkspaceScreen> {
 
   Future<void> _restore() async {
     try {
-      final signed = await _service.isSignedIn;
+      final signed = await _service.restoreSession();
       if (!mounted) return;
       setState(() => _signedIn = signed);
       if (signed) await _refresh();
