@@ -191,6 +191,50 @@ class SecurityControlPlane:
             }
             self._event(data, "workspace_created", subject, workspace_id)
 
+    def list_workspaces(self, principal: HumanPrincipal) -> list[dict]:
+        """Return only workspaces in which the verified human is a member."""
+        subject = self._human_subject(principal)
+        with self._state.locked() as data:
+            result = []
+            for workspace_id, workspace in data["workspaces"].items():
+                role = self._member_role(workspace, subject)
+                if role is not None:
+                    result.append({
+                        "workspace_id": workspace_id,
+                        "name": workspace["name"],
+                        "role": role,
+                        "owner": workspace.get("owner_subject") == subject,
+                        "created_at": workspace["created_at"],
+                        "member_count": len(workspace.get("members", {})),
+                    })
+            return result
+
+    def list_approvals(self, principal: HumanPrincipal, workspace_id: str,
+                       status: str | None = None, limit: int = 100) -> list[dict]:
+        """List approval metadata visible to a workspace member; never expose tokens/claims."""
+        self._human_subject(principal)
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("Approval list limit must be between 1 and 200")
+        if status not in (None, "pending", "approved", "rejected"):
+            raise ValueError("Approval status filter is invalid")
+        with self._state.locked() as data:
+            workspace = data["workspaces"].get(workspace_id)
+            if not workspace:
+                raise AdmissionDenied("Workspace does not exist")
+            self._require(workspace, principal, "security_viewer")
+            records = []
+            for item in data["approvals"].values():
+                if item.get("workspace_id") != workspace_id:
+                    continue
+                if status is not None and item.get("status") != status:
+                    continue
+                records.append({key: item[key] for key in (
+                    "approval_id", "engagement_id", "requested_by", "requested_email",
+                    "justification", "status", "requested_at", "approved_by",
+                    "approved_email", "approved_at", "decision_reason", "consumed",
+                ) if key in item})
+            return records[-limit:]
+
     def add_member(self, principal: HumanPrincipal, workspace_id: str,
                    member: HumanPrincipal, role: str) -> None:
         member_subject = self._human_subject(member)
