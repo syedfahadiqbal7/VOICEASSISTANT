@@ -260,8 +260,17 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
                          wraplength=820).pack(anchor="w", padx=12, pady=12)
             return
         self._section("Workspace members")
+        selected_workspace = next((w for w in self.workspaces if w["workspace_id"] == self.workspace_id), {})
+        is_owner = selected_workspace.get("role") == "security_workspace_owner"
         for member in members:
-            ctk.CTkLabel(self.content, text=f'{member.get("email") or member["subject"]} • {member["role"]}').pack(anchor="w", padx=12)
+            row_member = ctk.CTkFrame(self.content, fg_color="transparent")
+            row_member.pack(fill="x", padx=8, pady=2)
+            ctk.CTkLabel(row_member, text=f'{member.get("email") or member["subject"]} • {member["role"]}').pack(side="left", padx=6)
+            if is_owner and member["subject"] != self.identity["subject"]:
+                ctk.CTkButton(row_member, text="Change role", width=95,
+                    command=lambda m=member: self._change_member_role(m)).pack(side="right", padx=4)
+                ctk.CTkButton(row_member, text="Remove", width=70, fg_color="#8B3030",
+                    command=lambda m=member: self._remove_member(m)).pack(side="right", padx=4)
         row = ctk.CTkFrame(self.content)
         row.pack(fill="x", padx=8, pady=(18, 4))
         self._section("Authorization approvals")
@@ -306,6 +315,33 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
             return
         self._background(lambda: self._request("POST", "/workspaces",
             {"workspace_id": workspace_id.strip(), "name": name.strip()}), lambda _: self.refresh())
+
+    def _change_member_role(self, member):
+        role = simpledialog.askstring(
+            "Change workspace role",
+            "Choose one: workspace_viewer, security_viewer, security_operator, security_approver",
+            parent=self,
+        )
+        if role not in {"workspace_viewer", "security_viewer", "security_operator", "security_approver"}:
+            return
+        subject = member["subject"]
+        workspace_id = self.workspace_id
+        self._background(lambda: self._request(
+            "POST", f"/workspaces/{workspace_id}/members/{subject}/role", {"role": role}
+        ), lambda _: self.refresh())
+
+    def _remove_member(self, member):
+        if not messagebox.askyesno(
+            "Remove workspace member",
+            f'Remove {member.get("email") or member["subject"]} from this workspace?',
+            parent=self,
+        ):
+            return
+        subject = member["subject"]
+        workspace_id = self.workspace_id
+        self._background(lambda: self._request(
+            "POST", f"/workspaces/{workspace_id}/members/{subject}/remove"
+        ), lambda _: self.refresh())
 
     def add_member(self):
         if not self.workspace_id:
