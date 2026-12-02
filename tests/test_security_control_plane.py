@@ -443,3 +443,61 @@ def test_docker_worker_requires_digest_pinned_images_and_offline_assets(tmp_path
     assert worker.timeout_seconds == 900
     with pytest.raises(ScannerExecutionError, match="not registered"):
         worker.run("zap", tmp_path)
+
+
+def test_workspace_and_approval_read_models_are_workspace_scoped(tmp_path, monkeypatch):
+    plane, store, admin, operator, approver, repo = setup_plane(tmp_path, monkeypatch)
+    viewer = principal("viewer-2")
+    plane.add_member(admin, "workspace-a", viewer, "security_viewer")
+    scope = make_scope(repo)
+    approval = plane.request_approval(operator, scope, "Approved internal repository assessment")
+    workspaces = plane.list_workspaces(viewer)
+    assert len(workspaces) == 1
+    assert workspaces[0]["workspace_id"] == "workspace-a"
+    assert workspaces[0]["role"] == "security_viewer"
+    members = plane.list_members(viewer, "workspace-a")
+    assert {item["subject"] for item in members} >= {"owner-1", "operator-1", "approver-1", "viewer-2"}
+    pending = plane.list_approvals(viewer, "workspace-a", status="pending")
+    assert len(pending) == 1
+    assert pending[0]["approval_id"] == approval
+    assert pending[0]["scope"]["repository_roots"] == [str(repo)]
+    assert pending[0]["scope"]["workspace_id"] == "workspace-a"
+    assert plane.list_workspaces(principal("outsider")) == []
+    with pytest.raises(AuthorizationDenied):
+        plane.list_members(principal("outsider"), "workspace-a")
+    with pytest.raises(AuthorizationDenied):
+        plane.list_approvals(principal("outsider"), "workspace-a")
+
+
+def test_security_workspace_read_apis_expose_only_authenticated_members(tmp_path, monkeypatch):
+    plane, store, admin, operator, approver, repo = setup_plane(tmp_path, monkeypatch)
+    viewer = principal("viewer-api")
+    plane.add_member(admin, "workspace-a", viewer, "security_viewer")
+    scope = make_scope(repo)
+    plane.request_approval(operator, scope, "Approved internal repository assessment")
+
+    class FakeVerifier:
+        def verify(self, token):
+            if token == "viewer-token":
+                return viewer
+            if token == "outsider-token":
+                return principal("outsider")
+            raise IdentityError("invalid token")
+        def verify_worker(self, token, client_id):
+            raise IdentityError("not a worker")
+
+    app = FastAPI()
+    app.include_router(create_security_router(
+        verifier=FakeVerifier(), control_plane=plane, worker_client_id="scanner-worker"
+    ))
+    client = TestClient(app, base_url="https://testserver")
+    headers = {"Authorization": "Bearer viewer-token"}
+    assert client.get("/security/me", headers=headers).json()["subject"] == "viewer-api"
+    assert client.get("/security/workspaces", headers=headers).json()["workspaces"][0]["workspace_id"] == "workspace-a"
+    assert len(client.get("/security/workspaces/workspace-a/members", headers=headers).json()["members"]) == 4
+    approvals = client.get("/security/workspaces/workspace-a/approvals", headers=headers).json()["approvals"]
+    assert len(approvals) == 1
+    assert approvals[0]["scope"]["engagement_id"] == "eng-001"
+    outsider = {"Authorization": "Bearer outsider-token"}
+    assert client.get("/security/workspaces", headers=outsider).json()["workspaces"] == []
+    assert client.get("/security/workspaces/workspace-a/approvals", headers=outsider).status_code == 403
