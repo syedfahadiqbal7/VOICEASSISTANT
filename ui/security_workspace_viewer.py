@@ -28,6 +28,9 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
         self.workspace_id = None
         self.approvals = []
         self.jobs = []
+        self.active_engagement = None
+        self.active_approval = None
+        self.active_scope = None
         self._busy = False
         self.issuer = os.getenv("VOICEASSISTANT_OIDC_ISSUER", "").rstrip("/")
         self.client_id = os.getenv("VOICEASSISTANT_OIDC_DESKTOP_CLIENT_ID", "voiceassistant-desktop")
@@ -201,8 +204,11 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
 
     def _select_workspace(self, value):
         for item in self.workspaces:
-            if item["name"] == value or item["workspace_id"] == value:
+            if f'{item["name"]} ({item["role"]})' == value or item["workspace_id"] == value:
                 self.workspace_id = item["workspace_id"]
+                self.active_engagement = None
+                self.active_approval = None
+                self.active_scope = None
                 self.refresh()
                 return
 
@@ -249,6 +255,9 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
                 ctk.CTkButton(actions, text="Revoke",
                     fg_color="#8B3030", command=lambda a=approval: self._revoke(a)).pack(side="left", padx=4)
         self._section("Scanner jobs")
+        if self.active_engagement and self.active_scope:
+            ctk.CTkButton(self.content, text=f'Run authorized scan • {self.active_engagement}',
+                          command=self._run_scan).pack(anchor="w", padx=12, pady=6)
         for job in self.jobs:
             ctk.CTkLabel(self.content, text=f'{job["scanner"]} • {job["status"]} • {job["job_id"]}').pack(anchor="w", padx=12, pady=3)
             if job.get("evidence_digest"):
@@ -300,8 +309,41 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
             lambda _: self.refresh())
 
     def _activate(self, approval):
-        self._background(lambda: self._request("POST", "/engagements", {
-            "scope": approval["scope"], "approval_id": approval["approval_id"],
+        def activate():
+            return self._request("POST", "/engagements", {
+                "scope": approval["scope"], "approval_id": approval["approval_id"],
+            })
+        def activated(result):
+            self.active_engagement = approval["engagement_id"]
+            self.active_approval = approval["approval_id"]
+            self.active_scope = approval["scope"]
+            self.refresh()
+        self._background(activate, activated)
+
+    def _run_scan(self):
+        if not self.active_engagement or not self.active_scope:
+            return
+        scanner = simpledialog.askstring(
+            "Run repository scanner", "Enter semgrep, gitleaks, or trivy:", parent=self,
+        )
+        if scanner not in {"semgrep", "gitleaks", "trivy"}:
+            return
+        scan_type = {
+            "semgrep": "static_code",
+            "gitleaks": "secret_scan",
+            "trivy": "dependency_scan",
+        }[scanner]
+        roots = self.active_scope.get("repository_roots", [])
+        if not roots:
+            messagebox.showerror("Scanner", "No authorized repository root is recorded.", parent=self)
+            return
+        self._background(lambda: self._request("POST", "/scans", {
+            "workspace_id": self.workspace_id,
+            "engagement_id": self.active_engagement,
+            "approval_id": self.active_approval,
+            "scan_type": scan_type,
+            "scanner": scanner,
+            "target": roots[0],
         }), lambda _: self.refresh())
 
     def _revoke(self, approval):
@@ -310,7 +352,13 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
             return
         self._background(lambda: self._request("POST",
             f'/workspaces/{self.workspace_id}/engagements/{approval["engagement_id"]}/revoke',
-            {"reason": reason}), lambda _: self.refresh())
+            {"reason": reason}), lambda _: self._clear_active_and_refresh())
+
+    def _clear_active_and_refresh(self):
+        self.active_engagement = None
+        self.active_approval = None
+        self.active_scope = None
+        self.refresh()
 
     def _show_evidence(self, job):
         def load():
