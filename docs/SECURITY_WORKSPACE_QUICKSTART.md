@@ -31,7 +31,7 @@ Set `VOICEASSISTANT_OIDC_ISSUER`, `VOICEASSISTANT_OIDC_DESKTOP_CLIENT_ID=voiceas
 
 1. Assign `platform_admin` only to a designated platform administrator.
 2. Sign in on the desktop and create the workspace.
-3. Add the operator and approver using **Add member (verified sign-in)**. Each person must complete their own Keycloak device authorization. Use a separate browser profile or sign out of an existing SSO session to avoid enrolling the wrong person.
+3. Add the operator and approver using **Add member (verified sign-in)**. Each person must complete their own Keycloak device authorization. Use a separate browser profile or sign out of an existing SSO session to avoid enrolling the wrong person. Workspace owners can subsequently change a member's role or remove a member; the owner cannot demote or remove themselves.
 4. Sign in as the operator, request an authorization using an approved change reference and an absolute repository root.
 5. Sign in as a different approver and approve or reject with a reason.
 6. Return to the requester and activate the approved engagement.
