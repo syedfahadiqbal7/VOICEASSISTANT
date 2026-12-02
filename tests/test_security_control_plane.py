@@ -501,3 +501,22 @@ def test_security_workspace_read_apis_expose_only_authenticated_members(tmp_path
     outsider = {"Authorization": "Bearer outsider-token"}
     assert client.get("/security/workspaces", headers=outsider).json()["workspaces"] == []
     assert client.get("/security/workspaces/workspace-a/approvals", headers=outsider).status_code == 403
+
+
+def test_workspace_owner_can_manage_member_roles_but_cannot_change_or_remove_owner(tmp_path, monkeypatch):
+    plane, store, admin, operator, approver, repo = setup_plane(tmp_path, monkeypatch)
+    plane.update_member_role(admin, "workspace-a", "operator-1", "security_viewer")
+    assert next(m for m in plane.list_members(admin, "workspace-a")
+                if m["subject"] == "operator-1")["role"] == "security_viewer"
+    with pytest.raises(AuthorizationDenied, match="owner role"):
+        plane.update_member_role(admin, "workspace-a", "owner-1", "security_viewer")
+    with pytest.raises(AuthorizationDenied, match="owner cannot be removed"):
+        plane.remove_member(admin, "workspace-a", "owner-1")
+    with pytest.raises(AuthorizationDenied):
+        plane.update_member_role(operator, "workspace-a", "approver-1", "security_viewer")
+    with pytest.raises(AuthorizationDenied):
+        plane.remove_member(operator, "workspace-a", "approver-1")
+    assert plane.remove_member(admin, "workspace-a", "operator-1") is True
+    assert plane.remove_member(admin, "workspace-a", "operator-1") is False
+    with pytest.raises(AuthorizationDenied):
+        plane.list_members(operator, "workspace-a")
