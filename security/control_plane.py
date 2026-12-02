@@ -235,6 +235,19 @@ class SecurityControlPlane:
                 ) if key in item})
             return records[-limit:]
 
+    def list_members(self, principal: HumanPrincipal, workspace_id: str) -> list[dict]:
+        """Return verified-identity membership metadata to workspace members."""
+        self._human_subject(principal)
+        with self._state.locked() as data:
+            workspace = data["workspaces"].get(workspace_id)
+            if not workspace:
+                raise AdmissionDenied("Workspace does not exist")
+            self._require(workspace, principal, "security_viewer")
+            return [
+                {"subject": subject, "email": member.get("email", ""), "role": member["role"]}
+                for subject, member in workspace.get("members", {}).items()
+            ]
+
     def add_member(self, principal: HumanPrincipal, workspace_id: str,
                    member: HumanPrincipal, role: str) -> None:
         member_subject = self._human_subject(member)
