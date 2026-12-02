@@ -133,6 +133,24 @@ def create_security_router(
         except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
             translate(error)
 
+    @router.post("/workspaces/{workspace_id}/members/{member_subject}/role")
+    async def update_member_role(workspace_id: str, member_subject: str, request: Request):
+        actor = human(request)
+        try:
+            body = await request.json()
+            control_plane.update_member_role(actor, workspace_id, member_subject, body.get("role", ""))
+            return {"updated": True, "subject": member_subject, "role": body["role"]}
+        except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
+            translate(error)
+
+    @router.post("/workspaces/{workspace_id}/members/{member_subject}/remove")
+    async def remove_member(workspace_id: str, member_subject: str, request: Request):
+        actor = human(request)
+        try:
+            return {"removed": control_plane.remove_member(actor, workspace_id, member_subject)}
+        except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
+            translate(error)
+
     @router.post("/approvals")
     async def request_approval(request: Request):
         actor = human(request)
