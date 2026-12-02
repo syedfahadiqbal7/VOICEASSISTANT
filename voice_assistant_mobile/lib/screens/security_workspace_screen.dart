@@ -197,7 +197,7 @@ class _SecurityWorkspaceScreenState extends State<SecurityWorkspaceScreen> {
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: engagement, decoration: const InputDecoration(labelText: 'Engagement ID')),
           TextField(controller: reference, decoration: const InputDecoration(labelText: 'Change / authorization reference')),
-          TextField(controller: root, decoration: const InputDecoration(labelText: 'Absolute repository root path')),
+          TextField(controller: root, decoration: const InputDecoration(labelText: 'Absolute repository root path on the scanner worker host')),
           TextField(controller: justification, minLines: 2, maxLines: 4,
               decoration: const InputDecoration(labelText: 'Business justification (min. 12 characters)')),
           const SizedBox(height: 8),
