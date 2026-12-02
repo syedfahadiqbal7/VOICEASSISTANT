@@ -23,6 +23,9 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
         self.minsize(760, 560)
         self.transient(parent)
         self.token = None
+        self.refresh_token = None
+        self.token_endpoint = None
+        self.token_expires_at = 0.0
         self.identity = None
         self.workspaces = []
         self.workspace_id = None
@@ -94,7 +97,30 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
             self.after(0, finish)
         threading.Thread(target=worker, daemon=True).start()
 
+    def _refresh_access_token(self):
+        if not self.token:
+            return
+        if time.monotonic() < self.token_expires_at - 30:
+            return
+        if not self.refresh_token or not self.token_endpoint:
+            self.token = None
+            raise RuntimeError("Keycloak session expired. Sign in again.")
+        response = requests.post(self.token_endpoint, data={
+            "grant_type": "refresh_token",
+            "client_id": self.client_id,
+            "refresh_token": self.refresh_token,
+        }, timeout=10, verify=self.ca_bundle)
+        body = response.json()
+        if response.status_code != 200 or not body.get("access_token"):
+            self.token = None
+            self.refresh_token = None
+            raise RuntimeError("Keycloak desktop session expired. Sign in again.")
+        self.token = body["access_token"]
+        self.refresh_token = body.get("refresh_token", self.refresh_token)
+        self.token_expires_at = time.monotonic() + int(body.get("expires_in", 300))
+
     def _request(self, method, path, payload=None, query=None):
+        self._refresh_access_token()
         if not self.token:
             raise RuntimeError("Sign in with Keycloak first.")
         if not self.api.startswith("https://"):
@@ -112,6 +138,7 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
         if response.status_code < 200 or response.status_code >= 300:
             if response.status_code == 401:
                 self.token = None
+            self.refresh_token = None
             raise RuntimeError(body.get("detail", f"Security API returned HTTP {response.status_code}"))
         return body
 
@@ -154,7 +181,8 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
             }, timeout=10, verify=self.ca_bundle)
             payload = response.json()
             if response.status_code == 200 and payload.get("access_token"):
-                return payload["access_token"]
+                self.token_endpoint = token_endpoint
+                return payload
             error = payload.get("error")
             if error == "authorization_pending":
                 continue
@@ -166,8 +194,10 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
             raise RuntimeError(payload.get("error_description", "Keycloak device login failed."))
         raise RuntimeError("Keycloak device authorization timed out.")
 
-    def _signed_in(self, token):
-        self.token = token
+    def _signed_in(self, token_response):
+        self.token = token_response["access_token"]
+        self.refresh_token = token_response.get("refresh_token")
+        self.token_expires_at = time.monotonic() + int(token_response.get("expires_in", 300))
         self.signin_btn.configure(state="disabled")
         self.logout_btn.configure(state="normal")
         self.create_btn.configure(state="normal")
@@ -176,6 +206,8 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
 
     def sign_out(self):
         self.token = None
+        self.refresh_token = None
+        self.token_expires_at = 0.0
         self.identity = None
         self.workspaces = []
         self.workspace_id = None
@@ -291,7 +323,8 @@ class SecurityWorkspaceWindow(ctk.CTkToplevel):
             # A second person completes Keycloak Device Authorization in their
             # own browser. Their bearer token is passed directly to the API and
             # is never displayed, copied, persisted or logged by this client.
-            member_token = self._device_login()
+            member_auth = self._device_login()
+            member_token = member_auth["access_token"]
             response = requests.post(
                 self.api + f"/workspaces/{workspace_id}/members",
                 json={"member_access_token": member_token, "role": role},
