@@ -45,7 +45,8 @@ The API routes reject non-HTTPS requests. If TLS terminates at a reverse proxy, 
 The API exposes these OIDC-protected routes:
 - `GET /security/me`, `GET /security/workspaces`, `GET /security/workspaces/{id}/members`, and `GET /security/workspaces/{id}/approvals` — verified identity and workspace-scoped read models. Approval records include the exact scope used by the requester to activate the approved engagement.
 - `POST /security/workspaces` — platform administrator creates a workspace.
-- `POST /security/workspaces/{id}/members` — owner adds a member by presenting that member's own verified OIDC access token (not a caller-supplied subject string).
+- `POST /security/workspaces/{id}/members` — owner adds a member using that member's separately verified OIDC access token (not a caller-supplied subject string).
+- `POST /security/workspaces/{id}/members/{subject}/role` and `/remove` — owner-only role changes and member removal; the workspace owner cannot be demoted or removed.
 - `POST /security/approvals`, `POST /security/approvals/{id}/approve`, `POST /security/approvals/{id}/reject` — two-person, scope-fingerprint-bound approvals.
 - `POST /security/engagements` and `POST /security/workspaces/{workspace}/engagements/{id}/revoke`.
 - `POST /security/scans` — admits only approved repository scans for Semgrep, Gitleaks or Trivy.
