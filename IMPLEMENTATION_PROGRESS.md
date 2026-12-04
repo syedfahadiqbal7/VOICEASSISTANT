@@ -1,10 +1,10 @@
 # Voice Assistant — Implementation Progress
 
-**Last reviewed:** 2026-12-02  
+**Last reviewed:** 2026-12-04  
 **Repository:** [syedfahadiqbal7/VOICEASSISTANT](https://github.com/syedfahadiqbal7/VOICEASSISTANT)  
-**Status branch:** `feature/security-oidc-rbac-scanner-platform`  
-**Current implementation commit:** `203369a45c108996c0f29630f3818c14276d9330`  
-**Overall status:** Hardened development build; WebRTC command transport and the first on-prem Security & Compliance backend slice (OIDC, workspace RBAC, two-person approvals, fail-closed scan admission and isolated repository scanners) are implemented in stacked draft PRs. Automated CI is green; UI integration, deployment and real-environment acceptance remain.
+**Status branch:** `feature/security-p1-mobile-workspace`  
+**Current implementation commit:** `987d70d1b7e97ced4a4d49e7060a4f3c452f2a4d`  
+**Overall status:** Hardened development build; Security & Compliance P1 backend, mobile PKCE client, Windows desktop workspace UI, authenticated workspace/approval APIs and deployment runbooks are implemented in draft PRs #87–#89. PR #89 CI is green on commit `987d70d`; live on-prem provisioning, real scan acceptance, physical-device validation and independent security review remain.
 
 > This document is the operational status record. It distinguishes source implementation, automated CI validation, and real-environment acceptance. A feature is not called production-ready merely because its code or CI job exists.
 
@@ -14,7 +14,7 @@ Voice Assistant is a local-first Windows desktop AI agent with a Flutter compani
 
 The existing product foundation is substantially implemented: desktop agent, planning and guarded execution, plugin/skill system, scheduling, encrypted local data and recovery, mobile API/client, device identity/RBAC, QR pairing, approvals, and automated validation.
 
-The active development stream extends draft PR #87 with draft PR #88, stacked on the WebRTC command bridge. PR #88 adds Keycloak OIDC verification for verified human identities and a dedicated scanner service account, workspace ownership/membership RBAC, scope-fingerprint-bound two-person approvals, encrypted control-plane state and audit events, scanner-job admission/revocation, and a dedicated Docker-isolated Semgrep/Gitleaks/Trivy worker. Latest CI run #726 passed Windows Python, Linux worker, Flutter, Android and unsigned iOS validation. The backend is not yet a complete operator-facing product: Flutter/desktop Security workspace UX, live Keycloak/TLS provisioning, immutable scanner image/rule/database provisioning, real scan acceptance and independent security review remain.
+The active development stream extends draft PR #88 with draft PR #89, adding Flutter Authorization Code + PKCE, Windows desktop Device Authorization Grant, workspace/approval/scan-management UI, authenticated read APIs, and on-prem Keycloak/TLS/worker runbooks. PR #89 automated CI passed on commit `987d70d` in [run #47284667195](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47284667195). Live Keycloak/TLS provisioning, immutable scanner image/rule/database provisioning, real scan acceptance, physical-device validation and independent security review remain.
 
 ### At-a-glance
 
@@ -29,6 +29,7 @@ The active development stream extends draft PR #87 with draft PR #88, stacked on
 | Device pairing, identity, RBAC and approval routing | Implemented | Multi-device physical acceptance and signed distribution remain |
 | Remote QR / WebRTC signaling and peer transport | Implemented in draft PRs | TURN deployment and real cellular/CGNAT acceptance remain |
 | WebRTC command bridge | Implemented in draft PR #86 | CI passed on PR #87 validation chain; security and physical-device acceptance remain |
+| Application Security & Compliance P1 UX and OIDC clients | Implemented in draft PR #89 | Automated CI green on `987d70d`; live Keycloak/TLS deployment, real scans and physical-device acceptance remain |
 | Observability and CI | Implemented | Load/performance tests, monitoring operations and release certification remain |
 | Production packaging and distribution | Partial | Windows installer and production-signed Android/iOS packages remain |
 
@@ -111,20 +112,29 @@ The current implementation is tracked in two stacked draft pull requests:
 
 **Session policy currently documented:** four-hour default active/command session; eight-hour maximum; no automatic ticket renewal. On expiry the user must establish a fresh QR session. Device revocation and peer teardown are intended to terminate access.
 
+**P0 code-review hardening on PR #86 head `3970c0d689366dd43d69bd92d8585099e79b8e42`:**
+- WebRTC response delivery is capped at 64 KiB of queued DataChannel data; exceeding the cap fails the bridge closed rather than allowing unbounded SCTP buffering.
+- Remote command frames are rejected unless the command bridge was explicitly enabled. The request queue remains bounded and rejects overflow.
+- Oversized responses are replaced with a small safe error envelope; command types remain allowlisted and request/response frames remain size-limited.
+- The mobile bridge does not automatically replay queued commands after disconnect/reconnect; the direct socket is closed when the WebRTC transport is attached.
+- Desktop QR guidance now describes the implemented authorization/RBAC/approval path accurately; remote shell, screen sharing, audio and video remain disabled.
+
 **Important remaining boundary:** TURN service deployment and real separate-network tests (including cellular, CGNAT, double NAT, restrictive networks, TURN/TCP and TURN/TLS) have not yet been certified. A successful CI build cannot prove NAT traversal on physical networks.
 
-### 2.7 Application Security & Compliance — authorization and scanner foundation (draft PRs #87 and #88)
+### 2.7 Application Security & Compliance — P1 productization branch
 
-- PR #87 adds immutable, time-bounded authorization scopes with explicit scan types, domain/wildcard, IP/CIDR and repository-root restrictions; production targets are denied unless explicitly authorized.
-- PR #87 adds encrypted engagement persistence, revocation records and a validated hash-linked audit chain.
-- PR #88 adds Keycloak OIDC RS256/JWKS verification, issuer/audience/expiry checks, verified human email identities, and a separate scanner service-account identity.
-- PR #88 adds workspace ownership/membership RBAC, one-person-one-approval separation, immutable scope-fingerprint-bound approvals, encrypted control-plane state and audit events.
-- PR #88 binds scan admission to workspace, approved engagement, scanner/type mapping, target root, expiry and revocation. Revocation blocks queued jobs and requests cancellation of running jobs.
-- PR #88 adds a dedicated Docker worker for Semgrep, Gitleaks and Trivy using digest-pinned preloaded images, no network, read-only mounts/filesystem, dropped capabilities, no-new-privileges and bounded CPU/memory/PIDs/time/output.
-- Normalized, encrypted findings are workspace-scoped; raw scanner output is discarded to avoid retaining secret material.
-- CI run [#46668472469](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46668472469) passed the Windows Python regression suite, Linux security worker/package, Flutter analysis/tests, Android APK build and unsigned iOS simulator build.
+- PR #87/#88 provide the security scope, encrypted engagement store, Keycloak OIDC verification, workspace RBAC, two-person approvals, fail-closed admission and isolated Semgrep/Gitleaks/Trivy worker backend.
+- P1 branch `feature/security-p1-mobile-workspace` adds authenticated `GET /me`, workspace, membership and approval read APIs; approval records now return the exact stored scope required for safe requester-side engagement activation.
+- Flutter adds native Keycloak Authorization Code + PKCE, platform secure token storage, refresh handling, Android/iOS callback registration, and a Security workspace screen for workspace selection, member visibility/role changes/removal, approval/rejection, engagement activation/revocation, scan submission, job status and evidence findings.
+- Windows desktop adds a native Security workspace window using Keycloak Device Authorization Grant. Access tokens remain memory-only. Owners add members through a separate verified device authorization and can change/remove member roles; no caller-supplied subject or pasted token is required.
+- Keycloak realm import now defines the PKCE mobile client and desktop device-flow client. API accepts only the explicitly configured interactive `VOICEASSISTANT_OIDC_ALLOWED_AZP` values.
+- Added TLS reverse-proxy example, secret-free Keycloak environment template, scanner worker deployment/acceptance runbook, and API/control-plane regression tests for workspace isolation and scope read models.
+- Repository scanning remains limited to explicitly authorized local repository roots and offline Semgrep/Gitleaks/Trivy containers. DAST/network scanning is not enabled.
+- Mobile API requests fail closed unless the configured API endpoint is HTTPS with a valid host and no embedded user-info; configuration is checked before an access token is read or attached.
+- Android app and Android library plugin modules compile against API 36. The root Gradle build uses the Android Components `finalizeDsl` hook to align Flutter plugin modules; CI installs Android platform 36 to satisfy the `mobile_scanner` / AndroidX Camera 1.6.1 requirements.
+- P1 automated CI passed on commit `987d70d1b7e97ced4a4d49e7060a4f3c452f2a4d` — [run #47284667195](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47284667195): Windows Python regression suite, Linux security-worker package/tests, Flutter analyze/tests + Android release APK, and unsigned iOS simulator build all passed.
 
-**Not yet complete or production-certified:** no Security workspace user interface or mobile Keycloak login flow is integrated; Keycloak, reverse-proxy TLS, service-account credentials, scanner image digests, Semgrep rules and offline Trivy database remain operator-provisioned; real repositories have not yet been scanned in the target on-prem environment. Network/DAST scanning remains deliberately disabled pending a dedicated egress proxy, DNS/IP pinning, redirect revalidation and target firewall controls. The hash chain is tamper-evident, not proof against an attacker able to rewrite the store and recompute hashes with the encryption key.
+**P1 environment acceptance still required:** install a verified Keycloak/PostgreSQL image by immutable digest; provision real secrets and verified TLS certificates; configure trusted proxy forwarding; create and verify real users/roles; provision the scanner service-account secret; provision reviewed Semgrep rules, pinned scanner image digests and a current offline Trivy database; validate shared encrypted-store locking and permissions; run real authorized test-repository scans and revocation drills; complete Android/iOS physical-device and Windows desktop acceptance. These require the target on-prem host, trusted CA, organizational identities, approved test repository and secret-store access; none are fabricated or embedded in source control.
 
 ### 2.8 Latest WebRTC lifecycle adjustment
 
@@ -154,7 +164,7 @@ This run includes security control-plane, OIDC/RBAC, scan admission, worker and 
 
 ### 3.2 Current validation status
 
-PR #88 commit `203369a45c108996c0f29630f3818c14276d9330` has green automated CI: Windows Python, Linux security worker, Flutter analysis/tests, Android APK and unsigned iOS simulator jobs all passed. CI does not replace live Keycloak/TLS deployment, physical-device, real repository scan, scanner image/rule/database validation, Windows target-machine, TURN/CGNAT or independent security acceptance.
+PR #89 commit `987d70d1b7e97ced4a4d49e7060a4f3c452f2a4d` has green automated CI in [run #47284667195](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47284667195): Windows Python tests, Linux security-worker package/tests, Flutter analysis/tests, Android release APK (API 36) and unsigned iOS simulator build all passed. PR #86's latest WebRTC hardening commit `3970c0d689366dd43d69bd92d8585099e79b8e42` also has green CI in [run #47290443314](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47290443314): Windows Python regression suite **603 passed**, Phase 0 smoke tests **16 passed**, Flutter analysis/tests, Android release APK and unsigned iOS simulator build all passed. The immediately preceding run caught a literal escaped newline in the new test file; it was corrected before the green run. GitHub Release was correctly skipped on these pull-request runs. CI does not replace live Keycloak/TLS deployment, physical-device, real repository scan, scanner image/rule/database validation, Windows target-machine, TURN/CGNAT or independent security acceptance.
 
 ### 3.3 Historical baseline
 
@@ -175,26 +185,36 @@ CI does not certify:
 | PR | Purpose | State | Merge status |
 |---|---|---|---|
 | [#85](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/85) | WebRTC peer connectivity foundation | Open, draft | Not merged |
-| [#86](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/86) | WebRTC command bridge | Open, draft | Not merged |
+| [#86](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/86) | WebRTC command bridge | Open, draft | Not merged; CI green on `3970c0d` |
 | [#87](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/87) | Fail-closed security scan authorization scope + encrypted engagement persistence | Open, draft | Not merged |
 | [#88](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/88) | Keycloak OIDC, workspace RBAC, two-person approvals and isolated scanner pipeline | Open, draft | Not merged |
+| [#89](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/89) | Mobile PKCE + Windows device-flow Security workspace UX, authenticated workspace/approval APIs and on-prem runbooks | Open, draft | Not merged; CI green on `987d70d` |
 
-PR #86 depends on PR #85. PR #87 is stacked on PR #86, and PR #88 is stacked on PR #87. Keep all four draft until implementation review, required CI and acceptance gates are complete. Do not merge without explicit owner approval.
+PR #86 depends on PR #85. PR #87 is stacked on PR #86, PR #88 on PR #87, and PR #89 on PR #88. Keep all five draft until implementation review, required CI and acceptance gates are complete. Do not merge without explicit owner approval.
 
 ## 5. Remaining work — prioritized
+
+### P0 — PR #89 automated CI closure
+
+- [x] Windows Python tests and security/reliability regression suite passed on commit `987d70d1b7e97ced4a4d49e7060a4f3c452f2a4d` — [run #47284667195](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47284667195).
+- [x] Linux security-worker package build and security workspace tests passed.
+- [x] Flutter dependency resolution, static analysis and Flutter tests passed.
+- [x] Android release APK built successfully with app and Flutter plugin library modules compiling against API 36.
+- [x] Unsigned iOS simulator build passed.
+- [ ] Live on-prem deployment and physical-device acceptance remain external gates; automated CI alone does not close them.
 
 ### P0 — Complete current WebRTC CI and code review
 
 - [x] PR #87 security-scope foundation CI passed on `21eae95864b533442210898a48171413f42ee029` — [run #46654252222](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46654252222).
 
 - [x] Validate PR #87 implementation commit `21eae95864b533442210898a48171413f42ee029` — [CI run #46654252222](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46654252222) passed Windows Python, Flutter/Android and iOS simulator jobs.
-- [ ] Investigate and fix any failing job; wait for the resulting CI to finish.
-- [ ] Review authorization failure, disconnect, peer-failed, DataChannel-close and desktop shutdown cleanup.
-- [ ] Verify device revocation and session expiry invalidate the command bridge promptly.
-- [ ] Verify malformed, oversized and unsupported command frames fail closed.
-- [ ] Verify queue limits/backpressure and no duplicate command execution on reconnect.
-- [ ] Verify no ticket, TURN secret, private key or sensitive payload appears in logs.
-- [ ] Check PR #85 base status and PR #86 stacked diff after all changes.
+- [x] Latest PR #86 head `3970c0d689366dd43d69bd92d8585099e79b8e42` passed [CI run #47290443314](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47290443314); Windows Python 603/603, Phase 0 smoke 16/16, Flutter analysis/tests, Android APK and unsigned iOS simulator all passed.
+- [x] Review authorization failure, disconnect, peer-failed, DataChannel-close and desktop shutdown cleanup; invalid proof, real mobile close/revocation and desktop close paths are covered by regression tests/code review.
+- [x] Verify device revocation and session expiry invalidate the command bridge promptly; the session store rechecks enrolled identity and expiry, with regression coverage.
+- [x] Verify malformed, oversized and unsupported command frames fail closed; allowlist, envelope and size validation are covered.
+- [x] Verify queue limits/backpressure and no duplicate command replay on reconnect; request queue overflow is rejected, DataChannel buffering is capped at 64 KiB, and the mobile transport does not auto-replay commands.
+- [x] Review logging paths; session tickets, TURN credentials and private-key material are not emitted in status/log messages.
+- [x] Check PR #85 base status and PR #86 stacked diff; PR #85 CI remains green and PR #86 stays draft.
 
 ### P1 — Real cross-network acceptance
 
@@ -225,15 +245,14 @@ PR #86 depends on PR #85. PR #87 is stacked on PR #86, and PR #88 is stacked on 
 - [ ] Run backup/restore and key-recovery drills with documented operator steps.
 - [ ] Conduct independent security review / penetration testing before internet-facing production use.
 
-### P4 — Security workspace productization and release engineering
+### P4 — Security workspace production acceptance and release engineering
 
-- [ ] Integrate a human-facing Security workspace UI with Keycloak Authorization Code + PKCE login, workspace/membership views, authorization scope builder, approval queue, scan submission/status and findings/evidence views.
-- [ ] Provision and validate on-prem Keycloak, PostgreSQL, TLS reverse proxy, worker credentials and protected shared persistence/evidence storage.
-- [ ] Pin and preload approved Semgrep/Gitleaks/Trivy image digests; provision reviewed rules and an offline Trivy database; execute real authorized repository scans and verify findings/redaction/evidence.
-- [ ] Complete scanner worker isolation review, revocation/cancellation drills, storage permission review and independent security assessment.
+- [ ] Provision and validate on-prem Keycloak/PostgreSQL, trusted TLS reverse proxy, real user/role assignments, worker credentials and protected shared persistence/evidence storage.
+- [ ] Pin and preload approved Semgrep/Gitleaks/Trivy image digests; provision reviewed rules and a current offline Trivy database; execute real authorized repository scans and verify findings/redaction/evidence.
+- [ ] Complete Android/iOS physical-device and Windows desktop acceptance, scanner worker isolation review, revocation/cancellation drills, storage permission review and independent security assessment.
 - [ ] Keep network/DAST scans disabled until egress proxy, DNS/IP pinning, redirect validation and firewall acceptance are implemented.
 
-- [ ] The approved Application Security & Compliance workstream is partially implemented in draft PRs #87–#88: authorization, OIDC/RBAC, approvals and isolated Semgrep/Gitleaks/Trivy repository scanning backend exist; user-facing UX, live deployment, real scans, dynamic/desktop testing, PCI DSS v4.0.1 evidence and remediation/retest workflow remain.
+- [ ] The approved Application Security & Compliance workstream is implemented in draft PRs #87–#89 for authorization, OIDC/RBAC, approvals, isolated Semgrep/Gitleaks/Trivy repository scanning backend and the mobile/desktop Security workspace UX. Live deployment, real scans, dynamic/desktop testing, PCI DSS v4.0.1 evidence and remediation/retest workflow remain.
 - [ ] Complete the approved Sales & Marketing Automation workstream for both the user's own products/services and client organizations: prospecting, explainable lead scoring, CRM pipeline, campaign orchestration, follow-ups and analytics.
 - [ ] Audit all existing plugins and the 32 inactive personal-automation catalogue entries; implement, test and document each approved capability or keep it explicitly disabled. No placeholder tools may be represented as complete.
 - [ ] Finish Windows installer/update/uninstall and configuration migration.

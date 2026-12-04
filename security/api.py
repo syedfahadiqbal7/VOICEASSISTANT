@@ -71,6 +71,45 @@ def create_security_router(
             raise HTTPException(status_code=400, detail=str(error)) from error
         raise error
 
+    @router.get("/me")
+    async def get_current_identity(request: Request):
+        actor = human(request)
+        return {
+            "subject": actor.subject,
+            "email": actor.email,
+            "display_name": actor.display_name,
+            "roles": sorted(actor.roles),
+        }
+
+    @router.get("/workspaces")
+    async def list_workspaces(request: Request):
+        actor = human(request)
+        try:
+            return {"workspaces": control_plane.list_workspaces(actor)}
+        except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
+            translate(error)
+
+    @router.get("/workspaces/{workspace_id}/approvals")
+    async def list_approvals(workspace_id: str, request: Request):
+        actor = human(request)
+        try:
+            status = request.query_params.get("status")
+            limit = int(request.query_params.get("limit", "100"))
+            return {"approvals": control_plane.list_approvals(actor, workspace_id, status, limit)}
+        except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
+            translate(error)
+
+    @router.get("/workspaces/{workspace_id}/members")
+    async def list_members(workspace_id: str, request: Request):
+        actor = human(request)
+        try:
+            workspaces = control_plane.list_workspaces(actor)
+            if not any(item["workspace_id"] == workspace_id for item in workspaces):
+                raise AuthorizationDenied("Workspace membership is required")
+            return {"members": control_plane.list_members(actor, workspace_id)}
+        except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
+            translate(error)
+
     @router.post("/workspaces")
     async def create_workspace(request: Request):
         actor = human(request)
@@ -91,6 +130,24 @@ def create_security_router(
             return {"added": True, "subject": member.subject, "role": body["role"]}
         except IdentityError as error:
             raise HTTPException(status_code=400, detail="Member must present a valid verified OIDC identity") from error
+        except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
+            translate(error)
+
+    @router.post("/workspaces/{workspace_id}/members/{member_subject}/role")
+    async def update_member_role(workspace_id: str, member_subject: str, request: Request):
+        actor = human(request)
+        try:
+            body = await request.json()
+            control_plane.update_member_role(actor, workspace_id, member_subject, body.get("role", ""))
+            return {"updated": True, "subject": member_subject, "role": body["role"]}
+        except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
+            translate(error)
+
+    @router.post("/workspaces/{workspace_id}/members/{member_subject}/remove")
+    async def remove_member(workspace_id: str, member_subject: str, request: Request):
+        actor = human(request)
+        try:
+            return {"removed": control_plane.remove_member(actor, workspace_id, member_subject)}
         except (AuthorizationDenied, AdmissionDenied, ValueError, TypeError) as error:
             translate(error)
 

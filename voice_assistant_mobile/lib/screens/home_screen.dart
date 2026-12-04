@@ -5,6 +5,7 @@ import '../services/websocket_service.dart';
 import '../services/speech_service.dart';
 import 'schedules_screen.dart';
 import 'qr_pairing_screen.dart';
+import 'security_workspace_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -130,6 +131,13 @@ class _HomeScreenState extends State<HomeScreen> {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
+          IconButton(
+            tooltip: "Application Security & Compliance",
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SecurityWorkspaceScreen()),
+            ),
+            icon: const Icon(Icons.security),
+          ),
           IconButton(
             tooltip: "Scan desktop pairing QR",
             onPressed: ws.isPairing

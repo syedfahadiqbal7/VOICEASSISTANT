@@ -191,6 +191,63 @@ class SecurityControlPlane:
             }
             self._event(data, "workspace_created", subject, workspace_id)
 
+    def list_workspaces(self, principal: HumanPrincipal) -> list[dict]:
+        """Return only workspaces in which the verified human is a member."""
+        subject = self._human_subject(principal)
+        with self._state.locked() as data:
+            result = []
+            for workspace_id, workspace in data["workspaces"].items():
+                role = self._member_role(workspace, subject)
+                if role is not None:
+                    result.append({
+                        "workspace_id": workspace_id,
+                        "name": workspace["name"],
+                        "role": role,
+                        "owner": workspace.get("owner_subject") == subject,
+                        "created_at": workspace["created_at"],
+                        "member_count": len(workspace.get("members", {})),
+                    })
+            return result
+
+    def list_approvals(self, principal: HumanPrincipal, workspace_id: str,
+                       status: str | None = None, limit: int = 100) -> list[dict]:
+        """List approval metadata visible to a workspace member; never expose tokens/claims."""
+        self._human_subject(principal)
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("Approval list limit must be between 1 and 200")
+        if status not in (None, "pending", "approved", "rejected"):
+            raise ValueError("Approval status filter is invalid")
+        with self._state.locked() as data:
+            workspace = data["workspaces"].get(workspace_id)
+            if not workspace:
+                raise AdmissionDenied("Workspace does not exist")
+            self._require(workspace, principal, "security_viewer")
+            records = []
+            for item in data["approvals"].values():
+                if item.get("workspace_id") != workspace_id:
+                    continue
+                if status is not None and item.get("status") != status:
+                    continue
+                records.append({key: item[key] for key in (
+                    "approval_id", "engagement_id", "requested_by", "requested_email",
+                    "justification", "status", "requested_at", "approved_by",
+                    "approved_email", "approved_at", "decision_reason", "consumed", "scope",
+                ) if key in item})
+            return records[-limit:]
+
+    def list_members(self, principal: HumanPrincipal, workspace_id: str) -> list[dict]:
+        """Return verified-identity membership metadata to workspace members."""
+        self._human_subject(principal)
+        with self._state.locked() as data:
+            workspace = data["workspaces"].get(workspace_id)
+            if not workspace:
+                raise AdmissionDenied("Workspace does not exist")
+            self._require(workspace, principal, "security_viewer")
+            return [
+                {"subject": subject, "email": member.get("email", ""), "role": member["role"]}
+                for subject, member in workspace.get("members", {}).items()
+            ]
+
     def add_member(self, principal: HumanPrincipal, workspace_id: str,
                    member: HumanPrincipal, role: str) -> None:
         member_subject = self._human_subject(member)
@@ -210,6 +267,49 @@ class SecurityControlPlane:
             self._event(data, "workspace_member_added", self._human_subject(principal),
                         f"{workspace_id}:{member_subject}", role)
 
+    def update_member_role(self, principal: HumanPrincipal, workspace_id: str,
+                           member_subject: str, role: str) -> None:
+        """Allow only the verified workspace owner to change a non-owner member's role."""
+        self._human_subject(principal)
+        if not isinstance(member_subject, str) or not member_subject.strip() or len(member_subject) > 256:
+            raise ValueError("Member subject is invalid")
+        if role not in _ALLOWED_MEMBER_ROLES:
+            raise ValueError("Workspace membership role is invalid")
+        with self._state.locked() as data:
+            workspace = data["workspaces"].get(workspace_id)
+            if not workspace:
+                raise AdmissionDenied("Workspace does not exist")
+            self._require(workspace, principal, "security_workspace_owner")
+            if member_subject == workspace.get("owner_subject"):
+                raise AuthorizationDenied("Workspace owner role cannot be changed")
+            member = workspace.get("members", {}).get(member_subject)
+            if not isinstance(member, dict):
+                raise ValueError("Workspace member does not exist")
+            previous = member.get("role")
+            member["role"] = role
+            self._event(data, "workspace_member_role_changed", principal.subject,
+                        f"{workspace_id}:{member_subject}", f"{previous}->{role}")
+
+    def remove_member(self, principal: HumanPrincipal, workspace_id: str,
+                      member_subject: str) -> bool:
+        """Allow only the verified workspace owner to remove a non-owner member."""
+        self._human_subject(principal)
+        if not isinstance(member_subject, str) or not member_subject.strip() or len(member_subject) > 256:
+            raise ValueError("Member subject is invalid")
+        with self._state.locked() as data:
+            workspace = data["workspaces"].get(workspace_id)
+            if not workspace:
+                raise AdmissionDenied("Workspace does not exist")
+            self._require(workspace, principal, "security_workspace_owner")
+            if member_subject == workspace.get("owner_subject"):
+                raise AuthorizationDenied("Workspace owner cannot be removed")
+            if member_subject not in workspace.get("members", {}):
+                return False
+            del workspace["members"][member_subject]
+            self._event(data, "workspace_member_removed", principal.subject,
+                        f"{workspace_id}:{member_subject}")
+            return True
+
     def request_approval(self, principal: HumanPrincipal, scope: AuthorizedScanScope,
                          justification: str) -> str:
         self._human_subject(principal)
@@ -227,6 +327,16 @@ class SecurityControlPlane:
                 "approval_id": approval_id, "workspace_id": scope.workspace_id,
                 "engagement_id": scope.engagement_id, "scope_fingerprint": fingerprint,
                 "requested_by": principal.subject, "requested_email": principal.email,
+                "scope": {
+                    "workspace_id": scope.workspace_id, "engagement_id": scope.engagement_id,
+                    "authorization_reference": scope.authorization_reference,
+                    "starts_at": scope.starts_at.isoformat(), "expires_at": scope.expires_at.isoformat(),
+                    "allowed_scan_types": list(scope.allowed_scan_types),
+                    "allowed_domains": list(scope.allowed_domains),
+                    "allowed_networks": list(scope.allowed_networks),
+                    "repository_roots": list(scope.repository_roots),
+                    "allow_production": scope.allow_production,
+                },
                 "justification": justification.strip(), "status": "pending",
                 "requested_at": datetime.now(timezone.utc).isoformat(),
                 "approved_by": None, "approved_at": None, "consumed": False,

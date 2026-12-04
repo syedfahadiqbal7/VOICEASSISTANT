@@ -83,6 +83,8 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Install Android compile SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses && "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
       - name: Flutter version
         run: flutter --version
       - name: Resolve packages

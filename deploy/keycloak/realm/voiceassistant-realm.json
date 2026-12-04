@@ -59,7 +59,7 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [
-        "voiceassistant://callback"
+        "com.voiceassistant.mobile:/oauth2redirect"
       ],
       "webOrigins": [],
       "attributes": {
@@ -92,6 +92,31 @@
       "attributes": {
         "access.token.lifespan": "300"
       },
+      "protocolMappers": [
+        {
+          "name": "voiceassistant-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "voiceassistant-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "voiceassistant-desktop",
+      "name": "VoiceAssistant Desktop",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "oauth2DeviceAuthorizationGrantEnabled": true,
+      "attributes": {},
       "protocolMappers": [
         {
           "name": "voiceassistant-api-audience",

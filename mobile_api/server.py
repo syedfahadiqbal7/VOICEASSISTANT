@@ -64,8 +64,16 @@ if os.getenv("VOICEASSISTANT_SECURITY_ENABLED", "").strip().lower() == "true":
     _security_data_dir = Path(os.getenv(
         "VOICEASSISTANT_SECURITY_DATA_DIR", str(Path.home() / ".voiceassistant" / "security")
     )).expanduser()
+    _security_allowed_azp = tuple(
+        value.strip() for value in os.getenv(
+            "VOICEASSISTANT_OIDC_ALLOWED_AZP", "voiceassistant-mobile"
+        ).split(",") if value.strip()
+    )
+    if not _security_allowed_azp:
+        raise RuntimeError("VOICEASSISTANT_OIDC_ALLOWED_AZP must contain at least one public client ID")
     _security_verifier = KeycloakOIDCVerifier(OIDCSettings(
         issuer=_security_issuer, audience=_security_audience, client_id=_security_client_id,
+        allowed_authorized_parties=_security_allowed_azp,
     ))
     from security.evidence_store import EvidenceStore
 

@@ -36,6 +36,7 @@ from ui.policy_viewer import open_policy_viewer
 from ui.skill_author import open_skill_author
 from ui.profile_viewer import open_profile_viewer
 from ui.automation_catalog_viewer import open_automation_catalog_viewer
+from ui.security_workspace_viewer import open_security_workspace
 from agent.app_restart import restart_app
 from agent.remote_identity import RemoteIdentityStore
 from mobile_api.relay_grants import create_relay_qr_payload
@@ -172,6 +173,7 @@ class AgenticVoiceAssistant(ctk.CTk):
         self.stop_speak_btn = _tb("Stop Speaking", "#B9770E", "#9A7D0A", self._stop_speaking, 110)
         self.stop_activity_btn = _tb("Stop Activity", "#C0392B", "#922B21", self._stop_activity, 110)
         self.mobile_pair_btn = _tb("Pair Mobile", "#117A65", "#0E6655", self._show_mobile_pairing, 100)
+        self.security_workspace_btn = _tb("Security Workspace", "#922B21", "#7B241C", lambda: open_security_workspace(self), 135)
         self.mobile_remote_btn = _tb("Remote Mobile", "#1F618D", "#154360", self._show_remote_session_qr, 112)
         self.mobile_relay_btn = _tb("Cross-network", "#7D3C98", "#633974", self._show_relay_session_qr, 112)
 
