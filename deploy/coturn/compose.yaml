@@ -1,0 +1,34 @@
+services:
+  coturn:
+    image: ${COTURN_IMAGE:?Set COTURN_IMAGE to a verified coturn image digest}
+    container_name: voiceassistant-coturn
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+      - /var/tmp:rw,noexec,nosuid,nodev,size=16m
+    volumes:
+      - ./certs:/certs:ro
+    secrets:
+      - source: turnserver_config
+        target: turnserver.conf
+    command:
+      - -c
+      - /run/secrets/turnserver.conf
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+secrets:
+  turnserver_config:
+    file: ./secrets/turnserver.conf
