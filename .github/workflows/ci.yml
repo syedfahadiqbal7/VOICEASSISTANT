@@ -10,7 +10,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    branches: [main, feature/webrtc-peer-connection, feature/webrtc-command-bridge, feature/security-authorized-scope-foundation]
+    branches: [main, feature/webrtc-peer-connection, feature/webrtc-command-bridge, feature/security-authorized-scope-foundation, feature/security-oidc-rbac-scanner-platform]
   workflow_dispatch:
 
 permissions:
@@ -32,9 +32,14 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
       - name: Compile Python sources
-        run: python -m compileall -q agent audio mobile_api plugins security tools ui tests Startingup_Files main.py config.py backup_cli.py privacy_cli.py mobile_device_cli.py data_key_cli.py key_migration_cli.py remote_identity_cli.py
+        run: python -m compileall -q agent audio mobile_api plugins security tools ui tests Startingup_Files main.py config.py backup_cli.py privacy_cli.py mobile_device_cli.py data_key_cli.py key_migration_cli.py remote_identity_cli.py security_worker_cli.py
+      - name: Security workspace cross-platform tests
+        run: python -m pytest -q tests/test_security_control_plane.py tests/test_security_scan_scope.py tests/test_security_engagement_store.py
       - name: Security and reliability regression tests
         run: python -m pytest -q tests/test_security_reliability_regressions.py tests/test_relay_grants.py tests/test_relay_client.py tests/test_relay_signaling.py tests/test_mobile_signaling_envelope.py tests/test_ice_config.py tests/test_webrtc_peer.py tests/test_webrtc_command_bridge.py tests/test_remote_identity.py tests/test_remote_identity_cli.py tests/test_integration_registry.py tests/test_mobile_tls_config.py tests/test_mobile_remote_sessions.py tests/test_mobile_remote_session_api.py tests/test_mobile_remote_signaling.py tests/test_mobile_qr_pairing.py tests/test_mobile_device_identity.py tests/test_mobile_registry_process_lock.py tests/test_mobile_rate_limiter.py tests/test_mobile_rbac.py tests/test_mobile_approval_routing.py tests/test_user_profile.py tests/test_birthday_reminders.py tests/test_birthday_automation_integration.py tests/test_language_lesson.py tests/test_language_automation_integration.py tests/test_automation_catalog.py tests/test_calendar_recurrence.py tests/test_scheduler_history.py tests/test_scheduler_history_integration.py tests/test_scheduler_reliability.py tests/test_scheduler_ui_state.py tests/test_scheduled_execution_ledger.py tests/test_scheduled_tool_idempotency.py tests/test_plugin_marketplace_security.py tests/test_plugin_worker_isolation.py tests/test_plugin_capability_inventory.py tests/test_plugin_capability_policy.py tests/test_plugin_capability_broker.py tests/test_windows_appcontainer_probe.py tests/test_windows_appcontainer_network_probe.py tests/test_windows_appcontainer_python_runtime.py tests/test_windows_named_pipe_broker.py tests/test_appcontainer_plugin_runner.py tests/test_appcontainer_plugin_routing.py tests/test_appcontainer_resource_limits.py tests/test_data_protection.py tests/test_keyring.py tests/test_data_protection_v2.py tests/test_key_migration.py tests/test_key_migration_cli.py tests/test_key_rotation.py tests/test_key_recovery.py tests/test_key_retirement.py tests/test_scheduled_write_undo_safety.py tests/test_backup_manager.py tests/test_privacy_manager.py tests/test_observability.py
+      - name: Validate self-hosted coturn deployment assets
+        if: startsWith(github.head_ref, 'feature/webrtc-turn-deployment')
+        run: python -m pytest -q tests/test_coturn_deployment_assets.py
       - name: Generate plugin capability inventory
         run: python tools/plugin_capability_inventory.py --plugins-dir plugins --format markdown --output plugin-capability-inventory.md
       - name: Upload plugin capability inventory
@@ -116,10 +121,47 @@ jobs:
       - name: Build iOS Simulator (unsigned)
         run: flutter build ios --simulator --debug --no-codesign
 
+  security-worker-package:
+    name: Build on-prem security worker package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install worker runtime dependencies
+        run: python -m pip install -r requirements-security-worker-test.txt
+      - name: Compile worker runtime
+        run: python -m compileall -q agent security security_worker_cli.py
+      - name: Run Linux security workspace tests
+        run: python -m pytest -q tests/test_security_control_plane.py tests/test_security_scan_scope.py tests/test_security_engagement_store.py
+      - name: Package worker and Keycloak deployment templates
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+          roots = [Path("agent"), Path("security"), Path("deploy/keycloak")]
+          files = [p for root in roots for p in root.rglob("*")
+                   if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"]
+          files += [Path("security_worker_cli.py"), Path("requirements-security-worker.txt")]
+          with ZipFile("VoiceAssistant-Security-Worker.zip", "w", ZIP_DEFLATED) as archive:
+              for path in sorted(set(files)):
+                  archive.write(path, path.as_posix())
+          PY
+      - name: Upload security worker package
+        uses: actions/upload-artifact@v7
+        with:
+          name: voiceassistant-security-worker
+          path: VoiceAssistant-Security-Worker.zip
+          if-no-files-found: error
+          retention-days: 14
+
   github-release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [python-windows, flutter-mobile, flutter-ios]
+    needs: [python-windows, flutter-mobile, flutter-ios, security-worker-package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -134,6 +176,11 @@ jobs:
         with:
           name: voice-assistant-android-apk
           path: release-assets
+      - name: Download security worker package
+        uses: actions/download-artifact@v8
+        with:
+          name: voiceassistant-security-worker
+          path: release-assets
       - name: Publish release assets
         uses: softprops/action-gh-release@v3
         with:
@@ -144,6 +191,9 @@ jobs:
             **DEVELOPMENT PRE-RELEASE — NOT PRODUCTION SIGNED**
 
             The Android APK in this release is built with the repository's debug signing configuration. The iOS workflow validates an unsigned build only; no signed IPA is provided. Do not distribute this build as a production mobile release.
+
+            The security worker package is an on-prem source/runtime bundle. It does not include scanner images, secrets, TLS certificates or a production Keycloak database. Follow deploy/keycloak/README.md and preload digest-pinned scanner images and offline rules/DB before use.
           files: |
             release-assets/VoiceAssistant-source.zip
             release-assets/app-release.apk
+            release-assets/VoiceAssistant-Security-Worker.zip

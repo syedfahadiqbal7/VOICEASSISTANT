@@ -48,6 +48,41 @@ app.include_router(create_remote_signaling_router(
     rate_limiter=mobile_rate_limiter,
 ))
 
+# The optional on-prem Security workspace is enabled only when its OIDC
+# configuration is explicitly supplied. Device-level mobile roles are never
+# accepted as human approval identities.
+if os.getenv("VOICEASSISTANT_SECURITY_ENABLED", "").strip().lower() == "true":
+    from security.api import create_security_router
+    from security.control_plane import SecurityControlPlane
+    from security.engagement_store import SecurityEngagementStore
+    from security.oidc_identity import KeycloakOIDCVerifier, OIDCSettings
+
+    _security_issuer = os.environ["VOICEASSISTANT_OIDC_ISSUER"]
+    _security_audience = os.environ["VOICEASSISTANT_OIDC_AUDIENCE"]
+    _security_client_id = os.environ["VOICEASSISTANT_OIDC_CLIENT_ID"]
+    _security_worker_client_id = os.environ["VOICEASSISTANT_OIDC_WORKER_CLIENT_ID"]
+    _security_data_dir = Path(os.getenv(
+        "VOICEASSISTANT_SECURITY_DATA_DIR", str(Path.home() / ".voiceassistant" / "security")
+    )).expanduser()
+    _security_verifier = KeycloakOIDCVerifier(OIDCSettings(
+        issuer=_security_issuer, audience=_security_audience, client_id=_security_client_id,
+    ))
+    from security.evidence_store import EvidenceStore
+
+    _security_engagements = SecurityEngagementStore(os.getenv(
+        "VOICEASSISTANT_SECURITY_ENGAGEMENT_STORE", str(_security_data_dir / "engagements.json")
+    ))
+    _security_control_plane = SecurityControlPlane(os.getenv(
+        "VOICEASSISTANT_SECURITY_CONTROL_STORE", str(_security_data_dir / "control-plane.json")
+    ), _security_engagements)
+    _security_evidence_store = EvidenceStore(os.getenv(
+        "VOICEASSISTANT_SECURITY_EVIDENCE_DIR", str(_security_data_dir / "evidence")
+    ))
+    app.include_router(create_security_router(
+        verifier=_security_verifier, control_plane=_security_control_plane,
+        worker_client_id=_security_worker_client_id, evidence_store=_security_evidence_store,
+    ))
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
