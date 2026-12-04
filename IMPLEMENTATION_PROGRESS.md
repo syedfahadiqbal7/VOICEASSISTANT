@@ -124,6 +124,7 @@ The current implementation is tracked in two stacked draft pull requests:
 - Added a coturn REST-auth configuration template with TLS listener, bounded UDP relay ports, CLI disabled, legacy TLS disabled, and private/loopback/link-local/CGNAT/multicast IPv4 relay destinations denied.
 - Added a deployment runbook covering certificate/secret handling, firewall rules, desktop environment variables, authenticated allocation validation, operations, secret rotation, acceptance matrix and rollback.
 - Added static regression tests for the deployment assets. The actual coturn image digest, TLS certificate, shared secret, public IP/NAT mapping, firewall and Linux host are deliberately not fabricated; deployment remains unchecked until a real operator provisions and validates them.
+- Added a conditional Windows CI step on the PR #88 base branch (`079c24e0360ffc8d636dc3a94e89e46298378e7f`) to execute `tests/test_coturn_deployment_assets.py` for this follow-on branch; it is skipped for unrelated stacked PRs.
 **Important remaining boundary:** TURN service deployment and real separate-network tests (including cellular, CGNAT, double NAT, restrictive networks, TURN/TCP and TURN/TLS) have not yet been certified. A successful CI build cannot prove NAT traversal on physical networks.
 
 ### 2.7 Application Security & Compliance — P1 productization branch
