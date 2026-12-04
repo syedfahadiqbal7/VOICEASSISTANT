@@ -12,10 +12,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mobile_api.remote_sessions import RemoteSessionStore
+from mobile_api.webrtc_command_bridge import WebRtcCommandBridgeError
 from mobile_api.signaling import canonical_json
 from mobile_api.webrtc_peer import (
     DesktopWebRtcSession,
     WebRtcPeerError,
+    _send_bounded_data_channel_response,
     _validate_ice_servers,
 )
 
@@ -324,9 +326,90 @@ def test_desktop_peer_negotiates_sdp_and_diagnostic_data_channel(monkeypatch):
             }))
             await asyncio.wait_for(pong_received.wait(), timeout=10)
             assert "data_channel_open" in statuses
+
+            # Exercise the real remote teardown path rather than relying only
+            # on desktop.close() to revoke the session during test cleanup.
+            await asyncio.wait_for(mobile.close(), timeout=5)
+            for _ in range(40):
+                if remote_store.state(challenge["session_id"]) == "unknown":
+                    break
+                await asyncio.sleep(0.05)
+            assert remote_store.state(challenge["session_id"]) == "unknown"
+            assert "data_channel_closed" in statuses or "closed" in statuses
         finally:
             desktop.close()
-            await asyncio.wait_for(mobile.close(), timeout=5)
+            if mobile.connectionState != "closed":
+                await asyncio.wait_for(mobile.close(), timeout=5)
         assert remote_store.state(challenge["session_id"]) == "unknown"
 
     asyncio.run(scenario())
+
+class _BufferedDataChannel:
+    def __init__(self, buffered_amount=0):
+        self.bufferedAmount = buffered_amount
+        self.messages = []
+
+    def send(self, message):
+        self.messages.append(json.loads(message))
+
+
+def test_webrtc_response_buffer_is_bounded_and_oversized_payload_is_replaced():
+    channel = _BufferedDataChannel()
+    _send_bounded_data_channel_response(channel, {"type": "pong"})
+    assert channel.messages == [{"type": "remote.response", "response": {"type": "pong"}}]
+
+    channel = _BufferedDataChannel(buffered_amount=64 * 1024)
+    with pytest.raises(WebRtcCommandBridgeError, match="backpressure limit"):
+        _send_bounded_data_channel_response(channel, {"type": "pong"})
+    assert channel.messages == []
+
+    channel = _BufferedDataChannel()
+    _send_bounded_data_channel_response(channel, {"type": "schedules", "items": ["x" * 5000]})
+    assert channel.messages == [{
+        "type": "remote.response",
+        "response": {
+            "type": "error",
+            "message": "Remote response exceeds the secure transport size limit",
+        },
+    }]
+
+
+def test_command_queue_rejects_when_bridge_is_disabled_or_full():
+    statuses = []
+    disabled = DesktopWebRtcSession(
+        outbound_signaling=queue.Queue(maxsize=2),
+        desktop_id="d" * 32,
+        mobile_device_id="a" * 32,
+        session_id="e" * 32,
+        enable_command_bridge=False,
+        on_status=statuses.append,
+    )
+    disabled._remote_auth_completed = True
+    disabled._remote_auth_ticket = "T" * 43
+    disabled._command_requests = asyncio.Queue(maxsize=1)
+    disabled._queue_remote_command({
+        "type": "remote.command",
+        "request": {"type": "ping"},
+    })
+    assert disabled._command_requests.empty()
+    assert statuses[-1] == "remote_command_unauthorized"
+
+    enabled = DesktopWebRtcSession(
+        outbound_signaling=queue.Queue(maxsize=2),
+        desktop_id="d" * 32,
+        mobile_device_id="a" * 32,
+        session_id="e" * 32,
+        enable_command_bridge=True,
+        on_status=statuses.append,
+    )
+    enabled._remote_auth_completed = True
+    enabled._remote_auth_ticket = "T" * 43
+    enabled._command_requests = asyncio.Queue(maxsize=1)
+    enabled._command_requests.put_nowait({"already": "queued"})
+    enabled._queue_remote_command({
+        "type": "remote.command",
+        "request": {"type": "ping"},
+    })
+    assert enabled._command_requests.qsize() == 1
+    assert statuses[-1] == "remote_command_rejected"
+

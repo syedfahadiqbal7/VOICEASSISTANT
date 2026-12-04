@@ -1,26 +1,64 @@
 """Desktop WebRTC peer lifecycle for authenticated cross-network sessions.
 
-The DataChannel supports diagnostic ping/pong and a one-time enrolled-device
-challenge proof. It does not carry desktop commands, shell operations, screen
-capture, audio or video.
+The DataChannel supports diagnostic ping/pong, enrolled-device authorization,
+and an opt-in bounded command bridge through the existing loopback /ws API.
+It does not carry shell operations, screen capture, audio or video.
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import queue
 import re
 import threading
 import time
 from typing import Any, Callable
 
+from mobile_api.webrtc_command_bridge import (
+    WebRtcCommandBridge,
+    WebRtcCommandBridgeError,
+    validate_remote_command,
+)
+
 _DATA_CHANNEL_LABEL = "voiceassistant.transport.v1"
 _MAX_SDP_BYTES = 16 * 1024
 _MAX_CHANNEL_MESSAGE_BYTES = 4096
+_MAX_BUFFERED_CHANNEL_BYTES = 64 * 1024
 
 
 class WebRtcPeerError(RuntimeError):
     """The desktop WebRTC peer could not be safely created or negotiated."""
+
+
+def _send_bounded_data_channel_response(
+    channel,
+    response: dict[str, Any],
+    *,
+    on_backpressure: Callable[[], None] | None = None,
+) -> None:
+    """Send one bounded response without allowing an unbounded SCTP buffer."""
+    frame = json.dumps(
+        {"type": "remote.response", "response": response},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    if len(frame.encode("utf-8")) > _MAX_CHANNEL_MESSAGE_BYTES:
+        frame = json.dumps({
+            "type": "remote.response",
+            "response": {
+                "type": "error",
+                "message": "Remote response exceeds the secure transport size limit",
+            },
+        }, separators=(",", ":"))
+    buffered = getattr(channel, "bufferedAmount", None)
+    if type(buffered) is not int or buffered < 0:
+        raise WebRtcCommandBridgeError("WebRTC DataChannel buffer state is unavailable")
+    if buffered + len(frame.encode("utf-8")) > _MAX_BUFFERED_CHANNEL_BYTES:
+        if on_backpressure is not None:
+            on_backpressure()
+        raise WebRtcCommandBridgeError("WebRTC DataChannel backpressure limit reached")
+    channel.send(frame)
 
 
 def _validate_ice_servers(value: Any, mobile_device_id: str) -> list[dict[str, Any]]:
@@ -69,10 +107,11 @@ def _validate_ice_servers(value: Any, mobile_device_id: str) -> list[dict[str, A
 
 
 class DesktopWebRtcSession:
-    """Thread-hosted aiortc peer with a bounded relay signaling queue.
+    """Thread-hosted aiortc peer with bounded signaling and command queues.
 
     handle_signaling() accepts only already-verified envelope objects from
-    DesktopRelaySignalingTransport. The data channel is diagnostic-only.
+    DesktopRelaySignalingTransport. Remote commands require the separate
+    enrolled-device proof and a desktop-only short-lived /ws access ticket.
     """
 
     def __init__(
@@ -86,6 +125,8 @@ class DesktopWebRtcSession:
         remote_session_store=None,
         device_registry=None,
         on_status: Callable[[str], None] | None = None,
+        local_ws_url: str | None = None,
+        enable_command_bridge: bool = False,
     ) -> None:
         if (
             not isinstance(desktop_id, str) or not re.fullmatch(r"[0-9a-f]{32}", desktop_id)
@@ -105,6 +146,13 @@ class DesktopWebRtcSession:
         self._remote_auth_ticket: str | None = None
         self._remote_auth_completed = False
         self._on_status = on_status
+        self._local_ws_url = local_ws_url or os.environ.get(
+            "VOICEASSISTANT_MOBILE_LOCAL_WS_URL", "ws://127.0.0.1:8765/ws"
+        )
+        self._enable_command_bridge = bool(enable_command_bridge)
+        self._command_requests: asyncio.Queue | None = None
+        self._bridge_stop: asyncio.Event | None = None
+        self._bridge_task: asyncio.Task | None = None
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._incoming: asyncio.Queue | None = None
@@ -207,6 +255,8 @@ class DesktopWebRtcSession:
             for item in self._ice_servers
         ]
         self._incoming = asyncio.Queue(maxsize=64)
+        self._command_requests = asyncio.Queue(maxsize=32)
+        self._bridge_stop = asyncio.Event()
         pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=servers))
         self._pc = pc
         channel = pc.createDataChannel(_DATA_CHANNEL_LABEL, ordered=True)
@@ -214,7 +264,12 @@ class DesktopWebRtcSession:
 
         @pc.on("connectionstatechange")
         async def on_connection_state_change():
-            self._status("connected" if pc.connectionState == "connected" else pc.connectionState)
+            state = pc.connectionState
+            self._status("connected" if state == "connected" else state)
+            if state in {"failed", "closed"}:
+                self._stop.set()
+                if self._bridge_stop is not None:
+                    self._bridge_stop.set()
 
         @pc.on("iceconnectionstatechange")
         async def on_ice_state_change():
@@ -228,7 +283,7 @@ class DesktopWebRtcSession:
             try:
                 challenge = self._remote_session_store.create_challenge(
                     self._mobile_device_id, self._device_registry,
-                    challenge_ttl_seconds=90, session_ttl_seconds=600,
+                    challenge_ttl_seconds=90, session_ttl_seconds=4 * 60 * 60,
                 )
                 self._remote_auth_challenge = challenge
                 channel.send(json.dumps({"type": "remote.auth.challenge", **challenge}, separators=(",", ":")))
@@ -240,6 +295,9 @@ class DesktopWebRtcSession:
         @channel.on("close")
         def on_channel_close():
             self._status("data_channel_closed")
+            self._stop.set()
+            if self._bridge_stop is not None:
+                self._bridge_stop.set()
 
         @channel.on("message")
         def on_channel_message(message):
@@ -260,6 +318,8 @@ class DesktopWebRtcSession:
                 self._status("transport_ping_received")
             elif value["type"] == "remote.auth.proof":
                 self._complete_remote_authentication(value, channel)
+            elif value["type"] == "remote.command":
+                self._queue_remote_command(value)
             else:
                 self._status("data_channel_message_rejected")
 
@@ -304,6 +364,20 @@ class DesktopWebRtcSession:
                 )
                 self._status("answer_applied")
         finally:
+            if self._bridge_stop is not None:
+                self._bridge_stop.set()
+            if self._bridge_task is not None:
+                self._bridge_task.cancel()
+                await asyncio.gather(self._bridge_task, return_exceptions=True)
+                self._bridge_task = None
+            # Revoke the desktop-only ticket even when the optional command
+            # bridge was disabled or the peer failed before it could start.
+            challenge = self._remote_auth_challenge
+            if challenge is not None and self._remote_session_store is not None:
+                self._remote_session_store.revoke_session(challenge["session_id"])
+            self._remote_auth_challenge = None
+            self._remote_auth_ticket = None
+            self._remote_auth_completed = False
             await pc.close()
             self._pc = None
             self._channel = None
@@ -351,9 +425,80 @@ class DesktopWebRtcSession:
         self._remote_auth_completed = True
         self._remote_auth_ticket = result["access_ticket"]
         self._status("remote_auth_ready")
+        if self._enable_command_bridge:
+            if self._bridge_task is not None:
+                self._bridge_task.cancel()
+            try:
+                self._bridge_task = asyncio.get_running_loop().create_task(
+                    self._run_command_bridge(channel)
+                )
+            except RuntimeError:
+                self._status("command_bridge_not_started")
+
+    def _queue_remote_command(self, value: dict[str, Any]) -> None:
+        if (
+            not self._enable_command_bridge
+            or not self._remote_auth_completed
+            or self._remote_auth_ticket is None
+            or self._command_requests is None
+        ):
+            self._status("remote_command_unauthorized")
+            return
+        try:
+            validate_remote_command(value)
+            self._command_requests.put_nowait(value)
+        except (WebRtcCommandBridgeError, asyncio.QueueFull):
+            self._status("remote_command_rejected")
+
+    async def _run_command_bridge(self, channel) -> None:
+        ticket = self._remote_auth_ticket
+        challenge = self._remote_auth_challenge
+        requests = self._command_requests
+        stop_event = self._bridge_stop
+        if (
+            ticket is None or challenge is None or requests is None
+            or stop_event is None
+        ):
+            self._status("command_bridge_not_authorized")
+            return
+        try:
+            adapter = WebRtcCommandBridge(
+                local_ws_url=self._local_ws_url,
+                session_id=challenge["session_id"],
+                device_id=self._mobile_device_id,
+                access_ticket=ticket,
+            )
+            def send_response(response: dict[str, Any]) -> None:
+                _send_bounded_data_channel_response(
+                    channel,
+                    response,
+                    on_backpressure=lambda: self._status("remote_response_backpressure"),
+                )
+
+            await adapter.run(
+                requests=requests,
+                send_response=send_response,
+                stop_event=stop_event,
+                on_status=self._status,
+            )
+        except WebRtcCommandBridgeError:
+            self._status("command_bridge_failed")
+        finally:
+            self._remote_auth_ticket = None
+            if self._remote_session_store is not None:
+                self._remote_session_store.revoke_session(challenge["session_id"])
+            self._remote_auth_completed = False
+            self._status("remote_session_ended")
+            # A bridge failure is terminal for this peer: do not leave the
+            # mobile UI believing an authorized command channel is still live.
+            self._stop.set()
 
     def close(self, timeout: float = 10.0) -> None:
         self._stop.set()
+        loop = self._loop
+        bridge_stop = self._bridge_stop
+        if loop is not None and bridge_stop is not None and loop.is_running():
+            loop.call_soon_threadsafe(bridge_stop.set)
         challenge = self._remote_auth_challenge
         if challenge is not None and self._remote_session_store is not None:
             self._remote_session_store.revoke_session(challenge["session_id"])

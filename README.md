@@ -2,6 +2,12 @@
 
 A Windows-oriented local AI assistant with a CustomTkinter desktop UI, Ollama-compatible LLM integration, planning and tool execution, security approvals, local history/memory, scheduled jobs, plugins, audio input/output, a FastAPI/WebSocket mobile bridge, and a Flutter companion app.
 
+## Project implementation documents
+
+- [Implementation progress](IMPLEMENTATION_PROGRESS.md) — current completion status, CI evidence, active pull requests, blockers and remaining work.
+- [Master implementation plan](MASTER_IMPLEMENTATION_PLAN.md) — approved project scope, architecture, requirements, phases and release acceptance criteria.
+
+
 ## Application features
 
 Voice Assistant combines a local-first Windows desktop AI agent with a Flutter companion app. The desktop remains the trusted execution and security authority; the mobile app is a companion interface, not a standalone agent host.
@@ -61,8 +67,9 @@ Voice Assistant combines a local-first Windows desktop AI agent with a Flutter c
 - View scheduled jobs, refresh schedule state and inspect recent execution history.
 - Save connection settings using platform secure storage and optionally restore a saved connection.
 - Pair individual devices with unique credentials using a desktop-displayed, short-lived QR code and explicit desktop approval; revoke devices and enforce server-side roles (admin, operator, approver, viewer).
-- For an already paired phone, generate a separate signed remote-session QR from the desktop. The phone verifies the pinned desktop Ed25519 identity, proves possession of its enrolled mobile key and receives a 10-minute ticket stored in platform secure storage.
-- Authenticate the existing WebSocket API with the short-lived remote ticket; device identity, current role and revocation are rechecked during the connection. Remote QR access does not enroll a new device or replace the original device credential.
+- For an already paired phone, generate a separate signed remote-session QR from the desktop. The phone verifies the pinned desktop Ed25519 identity and proves possession of its enrolled mobile Ed25519 key.
+- The peers establish an authenticated WebRTC DataChannel through the WSS signaling and ICE flow. The desktop verifies the mobile proof and keeps the short-lived command authorization ticket locally; the ticket is never sent to the phone or signaling relay.
+- The desktop forwards only allowlisted command frames through its loopback `/ws` adapter, preserving the existing device role, revocation, approval, rate-limit and audit checks. Remote QR access does not enroll a new device or replace its original device credential.
 - Route sensitive approval prompts to an authenticated admin/approver device, with desktop approval as fallback.
 - Supports secure WSS/TLS deployments; QR enrollment requires HTTPS and never embeds permanent credentials. Non-loopback cleartext WS requires an explicit warning/confirmation and is intended only for a trusted private LAN/VPN.
 
@@ -78,8 +85,9 @@ Voice Assistant combines a local-first Windows desktop AI agent with a Flutter c
 - Redacted structured diagnostics and audit/policy controls support troubleshooting and accountability.
 
 ### 8. Current limitations to understand
-- The desktop application must be running for mobile connectivity and scheduled jobs; the mobile app does not independently execute desktop tools. Remote-session QR access requires the desktop API to be reachable through a trusted VPN or a user-managed HTTPS/WSS reverse proxy with WebSocket support. A hosted relay, automatic NAT traversal and CGNAT traversal are not included; networks that cannot route to the desktop still cannot connect.
-- Remote-session tickets currently expire after 10 minutes. Re-scan a fresh remote-session QR to establish another session; automatic ticket refresh is not yet implemented.
+- The desktop application must be running for mobile connectivity and scheduled jobs; the mobile app does not independently execute desktop tools. Cross-network WebRTC uses authenticated WSS signaling and ICE; configure a reachable STUN/TURN service for reliable NAT/CGNAT traversal. The project includes TURN configuration guidance, not a vendor-operated hosted TURN service.
+- The active WebRTC session and desktop command ticket default to four hours, with an eight-hour maximum. Automatic ticket renewal is not implemented; after expiry, establish a fresh remote QR session. The QR authentication grant itself has a shorter setup lifetime.
+- Cross-network WebRTC command transport is implemented in draft PRs and still requires CI completion, hardened TURN deployment, physical cellular/CGNAT acceptance and security review. Do not treat it as production-certified until those gates pass.
 - AppContainer enforcement is currently a per-plugin Windows pilot, not a blanket sandbox for every plugin. Plugins without an explicit AppContainer manifest declaration still use the same-user crash-contained worker and retain the desktop user's OS permissions.
 - The AppContainer pilot currently supports a narrow low-dependency plugin set and policy-approved filesystem reads; remaining broker capabilities and plugin dependency migrations are not complete.
 - Windows GUI, microphone/speaker, Ollama lifecycle, physical Android/iOS behavior and real private-LAN/TLS deployment require target-environment validation.
@@ -174,12 +182,12 @@ By default, the desktop mobile API listens on `127.0.0.1`, so it is local-only. 
 1. Pair the phone normally first using **Pair Mobile** and approve it on the desktop.
 2. Configure `VOICEASSISTANT_MOBILE_PUBLIC_URL` with the HTTPS origin that the phone can reach. Route it to the desktop API through a trusted TLS reverse proxy or VPN and enable WebSocket upgrades; do not expose the desktop port directly to the public internet.
 3. Check the desktop identity with `python remote_identity_cli.py status`. If it is not initialized, create it on the trusted desktop with `python remote_identity_cli.py bootstrap` and confirm the operation.
-4. In the desktop toolbar choose **Remote Mobile**, select the already paired phone and generate the QR. The QR challenge expires in 90 seconds.
-5. On that same phone, scan the remote QR and compare the desktop fingerprint shown on both screens. The resulting remote ticket lasts 10 minutes and is device-bound; revoked devices cannot reconnect.
+4. In the desktop toolbar choose **Remote Mobile**, select the already paired phone and generate the signed remote-session QR. The authentication grant has a 120-second setup lifetime.
+5. On that same phone, scan the remote QR and verify the desktop fingerprint. The mobile device proves possession of its enrolled Ed25519 key; the desktop retains the resulting command ticket locally. The active session defaults to four hours and is capped at eight hours; revoked devices cannot continue to authorize commands.
 
-This remote mode is currently direct HTTPS/WSS routing to the desktop. It does not yet provide a hosted/self-hosted signaling relay or NAT traversal, so a VPN or reachable reverse-proxy route is still required.
+Remote connectivity uses the authenticated signaling and WebRTC peer flow described in [Cross-network WebRTC setup](docs/CROSS_NETWORK_WEBRTC.md). Configure STUN/TURN endpoints and the shared secret on the trusted desktop and deploy a hardened coturn service; the mobile client receives only its device-bound, desktop-signed TURN credentials. A VPN or direct WSS route remains an alternative transport when WebRTC is not configured. The signaling service forwards setup metadata only; application commands travel over the encrypted DataChannel and are authorized by the desktop.
 
-The remote-session identity foundation is managed separately from mobile device tokens. Check its state with `python remote_identity_cli.py status`; create it only on the trusted desktop with `python remote_identity_cli.py bootstrap` and the exact interactive confirmation. `python remote_identity_cli.py public` displays only the Ed25519 public key and SHA-256 fingerprint. The private key is stored in the encrypted `history/desktop_remote_identity.json` record, is not auto-generated at application startup, and is included in portable backups and explicit data-key migration. Do not delete or replace this record: identity rotation/re-pairing is not yet exposed. This is a foundation for future signed remote sessions; it does not itself enable internet relay or change current QR pairing behavior.
+The desktop remote identity is managed separately from mobile device tokens. Check its state with `python remote_identity_cli.py status`; bootstrap it only on the trusted desktop with `python remote_identity_cli.py bootstrap` and the exact interactive confirmation. `python remote_identity_cli.py public` displays only the Ed25519 public key and SHA-256 fingerprint. The private key is stored in the encrypted `history/desktop_remote_identity.json` record and is not auto-generated at application startup. Protect this record and include it in the documented backup/recovery process. Identity rotation/re-pairing and real-world remote-session acceptance remain operational review items.
 
 ## Tests
 
