@@ -47,7 +47,9 @@ $env:VOICEASSISTANT_TURN_SHARED_SECRET = "<generate-a-random-secret-of-at-least-
 ```
 
 Configure coturn with the same shared secret and a public TLS certificate for
-the `turns:` endpoint. A minimal configuration shape is:
+the `turns:` endpoint. The maintained self-hosted deployment package and operator
+runbook are in [`deploy/coturn/`](../deploy/coturn/README.md). A minimal
+configuration shape is:
 
 ```ini
 listening-port=3478
