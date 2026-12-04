@@ -412,4 +412,4 @@ def test_command_queue_rejects_when_bridge_is_disabled_or_full():
     })
     assert enabled._command_requests.qsize() == 1
     assert statuses[-1] == "remote_command_rejected"
-\n
+
