@@ -15,15 +15,18 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
+
 subprojects {
     project.evaluationDependsOn(":app")
 
     // AndroidX dependencies used by flutter_appauth require API 34+ at compile time.
-    // The app module's compileSdk does not configure Flutter plugin library modules,
-    // so align every Android library module explicitly.
-    plugins.withId("com.android.library") {
-        extensions.configure<com.android.build.api.dsl.LibraryExtension> {
-            compileSdk = 35
+    // Flutter plugin modules declare their own compileSdk (currently 33), so apply
+    // the override after their build scripts have completed evaluation.
+    afterEvaluate {
+        if (plugins.hasPlugin("com.android.library")) {
+            extensions.configure<com.android.build.api.dsl.LibraryExtension> {
+                compileSdk = 35
+            }
         }
     }
 }
