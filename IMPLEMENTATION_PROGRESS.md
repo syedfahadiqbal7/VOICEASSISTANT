@@ -124,6 +124,7 @@ The current implementation is tracked in two stacked draft pull requests:
 - Added a coturn REST-auth configuration template with TLS listener, bounded UDP relay ports, CLI disabled, legacy TLS disabled, and private/loopback/link-local/CGNAT/multicast IPv4 relay destinations denied.
 - Added a deployment runbook covering certificate/secret handling, firewall rules, desktop environment variables, authenticated allocation validation, operations, secret rotation, acceptance matrix and rollback.
 - Added static regression tests for the deployment assets. The actual coturn image digest, TLS certificate, shared secret, public IP/NAT mapping, firewall and Linux host are deliberately not fabricated; deployment remains unchecked until a real operator provisions and validates them.
+- Updated PR #89's CI workflow target-branch filter in commit `dd5abc6c6fd38671bade78671c3053a615e04510` to include `feature/security-p1-mobile-workspace`, so follow-on stacked pull requests can receive required CI. PR #90 head was advanced with this progress update to trigger validation.
 **Important remaining boundary:** TURN service deployment and real separate-network tests (including cellular, CGNAT, double NAT, restrictive networks, TURN/TCP and TURN/TLS) have not yet been certified. A successful CI build cannot prove NAT traversal on physical networks.
 
 ### 2.7 Application Security & Compliance — P1 productization branch
