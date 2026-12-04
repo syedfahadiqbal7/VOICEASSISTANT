@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mobile_api.remote_sessions import RemoteSessionStore
+from mobile_api.webrtc_command_bridge import WebRtcCommandBridgeError
 from mobile_api.signaling import canonical_json
 from mobile_api.webrtc_peer import (
     DesktopWebRtcSession,
@@ -358,7 +359,7 @@ def test_webrtc_response_buffer_is_bounded_and_oversized_payload_is_replaced():
     assert channel.messages == [{"type": "remote.response", "response": {"type": "pong"}}]
 
     channel = _BufferedDataChannel(buffered_amount=64 * 1024)
-    with pytest.raises(Exception, match="backpressure limit"):
+    with pytest.raises(WebRtcCommandBridgeError, match="backpressure limit"):
         _send_bounded_data_channel_response(channel, {"type": "pong"})
     assert channel.messages == []
 
