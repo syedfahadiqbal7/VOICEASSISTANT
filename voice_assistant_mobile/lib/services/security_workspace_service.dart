@@ -36,10 +36,19 @@ class SecurityWorkspaceService {
 
   final http.Client _client;
 
-  bool get configured =>
-      _issuer.startsWith('https://') &&
-      _clientId.isNotEmpty &&
-      _apiBase.startsWith('https://');
+  bool get configured {
+    final issuer = Uri.tryParse(_issuer);
+    final api = Uri.tryParse(_apiBase);
+    return issuer != null &&
+        issuer.scheme == 'https' &&
+        issuer.host.isNotEmpty &&
+        issuer.userInfo.isEmpty &&
+        _clientId.trim().isNotEmpty &&
+        api != null &&
+        api.scheme == 'https' &&
+        api.host.isNotEmpty &&
+        api.userInfo.isEmpty;
+  }
 
   Future<bool> get isSignedIn async {
     final token = await _storage.read(key: 'security_access_token');
@@ -167,8 +176,139 @@ class SecurityWorkspaceService {
     Map<String, dynamic>? body,
     Map<String, String>? query,
   }) async {
+    // Do this before reading or attaching a stored bearer token. A previously
+    // valid session must never bypass the HTTPS requirement after a config
+    // change (for example, an HTTP API URL in a release flavor).
+    if (!configured) {
+      throw const SecurityWorkspaceException(
+        'Security API is not configured with trusted HTTPS endpoints.',
+      );
+    }
     final token = await _accessToken();
-    final uri = Uri.parse('${_apiBase.replaceFirst(RegExp(r'/+$'), '')}$path')
+    final uri = Uri.parse('${_apiBase.replaceFirst(RegExp(r'/+
+        .replace(queryParameters: query);
+    final headers = {
+      'Authorization': 'Bearer $token',
+      'Accept': 'application/json',
+      if (body != null) 'Content-Type': 'application/json',
+    };
+    late http.Response response;
+    try {
+      switch (method) {
+        case 'GET':
+          response = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 20));
+          break;
+        case 'POST':
+          response = await _client.post(uri, headers: headers, body: jsonEncode(body ?? {}))
+              .timeout(const Duration(seconds: 20));
+          break;
+        default:
+          throw const SecurityWorkspaceException('Unsupported API operation.');
+      }
+    } catch (error) {
+      if (error is SecurityWorkspaceException) rethrow;
+      throw const SecurityWorkspaceException('Cannot reach the on-prem Security API over HTTPS.');
+    }
+    dynamic payload;
+    try {
+      payload = response.body.isEmpty ? <String, dynamic>{} : jsonDecode(response.body);
+    } catch (_) {
+      throw const SecurityWorkspaceException('Security API returned an invalid response.');
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final detail = payload is Map ? payload['detail'] : null;
+      if (response.statusCode == 401) {
+        await signOut();
+      }
+      throw SecurityWorkspaceException(
+        detail is String ? detail : 'Security API request failed (${response.statusCode}).',
+      );
+    }
+    return payload;
+  }
+
+  Future<Map<String, dynamic>> me() async =>
+      Map<String, dynamic>.from(await _request('GET', '/me') as Map);
+
+  Future<List<Map<String, dynamic>>> workspaces() async =>
+      _items(await _request('GET', '/workspaces'), 'workspaces');
+
+  Future<void> createWorkspace(String id, String name) async {
+    await _request('POST', '/workspaces', body: {'workspace_id': id, 'name': name});
+  }
+
+  Future<List<Map<String, dynamic>>> members(String id) async =>
+      _items(await _request('GET', '/workspaces/${Uri.encodeComponent(id)}/members'), 'members');
+
+  Future<void> updateMemberRole(String workspaceId, String subject, String role) async =>
+      _request('POST',
+          '/workspaces/${Uri.encodeComponent(workspaceId)}/members/${Uri.encodeComponent(subject)}/role',
+          body: {'role': role});
+
+  Future<void> removeMember(String workspaceId, String subject) async =>
+      _request('POST',
+          '/workspaces/${Uri.encodeComponent(workspaceId)}/members/${Uri.encodeComponent(subject)}/remove');
+
+  Future<List<Map<String, dynamic>>> approvals(String id, {String? status}) async =>
+      _items(await _request('GET', '/workspaces/${Uri.encodeComponent(id)}/approvals',
+          query: status == null ? null : {'status': status}), 'approvals');
+
+  Future<List<Map<String, dynamic>>> scans(String id) async =>
+      _items(await _request('GET', '/workspaces/${Uri.encodeComponent(id)}/scans'), 'jobs');
+
+  Future<Map<String, dynamic>> requestApproval(Map<String, dynamic> scope, String justification) async =>
+      Map<String, dynamic>.from(await _request('POST', '/approvals',
+          body: {'scope': scope, 'justification': justification}) as Map);
+
+  Future<void> approve(String id, String reason) async =>
+      _request('POST', '/approvals/${Uri.encodeComponent(id)}/approve', body: {'reason': reason});
+
+  Future<void> reject(String id, String reason) async =>
+      _request('POST', '/approvals/${Uri.encodeComponent(id)}/reject', body: {'reason': reason});
+
+  Future<Map<String, dynamic>> createEngagement(Map<String, dynamic> scope, String approvalId) async =>
+      Map<String, dynamic>.from(await _request('POST', '/engagements',
+          body: {'scope': scope, 'approval_id': approvalId}) as Map);
+
+  Future<Map<String, dynamic>> submitScan({
+    required String workspaceId,
+    required String engagementId,
+    required String approvalId,
+    required String scanType,
+    required String scanner,
+    required String target,
+  }) async =>
+      Map<String, dynamic>.from(await _request('POST', '/scans', body: {
+        'workspace_id': workspaceId,
+        'engagement_id': engagementId,
+        'approval_id': approvalId,
+        'scan_type': scanType,
+        'scanner': scanner,
+        'target': target,
+      }) as Map);
+
+  Future<void> revoke(String workspaceId, String engagementId, String reason) async =>
+      _request('POST',
+          '/workspaces/${Uri.encodeComponent(workspaceId)}/engagements/${Uri.encodeComponent(engagementId)}/revoke',
+          body: {'reason': reason});
+
+  Future<Map<String, dynamic>> evidence(String workspaceId, String jobId) async =>
+      Map<String, dynamic>.from(await _request('GET',
+          '/workspaces/${Uri.encodeComponent(workspaceId)}/scans/${Uri.encodeComponent(jobId)}/evidence') as Map);
+
+  static List<Map<String, dynamic>> _items(dynamic response, String key) {
+    if (response is! Map || response[key] is! List) {
+      throw const SecurityWorkspaceException('Security API response has an unexpected shape.');
+    }
+    return (response[key] as List)
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList(growable: false);
+  }
+
+  void dispose() => _client.close();
+}
+), '')}$path')
         .replace(queryParameters: query);
     final headers = {
       'Authorization': 'Bearer $token',
