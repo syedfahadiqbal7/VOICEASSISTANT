@@ -8,6 +8,15 @@ void main() {
     service.dispose();
   });
 
+  test('Security API rejects an unconfigured endpoint before reading stored tokens', () async {
+    final service = SecurityWorkspaceService();
+    await expectLater(
+      service.me(),
+      throwsA(isA<SecurityWorkspaceException>()),
+    );
+    service.dispose();
+  });
+
   test('Security workspace exceptions do not expose token values', () {
     const error = SecurityWorkspaceException('Your security session expired. Sign in again.');
     expect(error.toString(), contains('session expired'));
