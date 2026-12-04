@@ -24,6 +24,7 @@ from mobile_api.webrtc_command_bridge import (
 _DATA_CHANNEL_LABEL = "voiceassistant.transport.v1"
 _MAX_SDP_BYTES = 16 * 1024
 _MAX_CHANNEL_MESSAGE_BYTES = 4096
+_MAX_BUFFERED_CHANNEL_BYTES = 64 * 1024
 
 
 class WebRtcPeerError(RuntimeError):
@@ -406,7 +407,8 @@ class DesktopWebRtcSession:
 
     def _queue_remote_command(self, value: dict[str, Any]) -> None:
         if (
-            not self._remote_auth_completed
+            not self._enable_command_bridge
+            or not self._remote_auth_completed
             or self._remote_auth_ticket is None
             or self._command_requests is None
         ):
@@ -449,6 +451,13 @@ class DesktopWebRtcSession:
                         },
                     }, separators=(",", ":"))
                     self._status("remote_response_rejected")
+                frame_bytes = len(frame.encode("utf-8"))
+                buffered = getattr(channel, "bufferedAmount", None)
+                if type(buffered) is not int or buffered < 0:
+                    raise WebRtcCommandBridgeError("WebRTC DataChannel buffer state is unavailable")
+                if buffered + frame_bytes > _MAX_BUFFERED_CHANNEL_BYTES:
+                    self._status("remote_response_backpressure")
+                    raise WebRtcCommandBridgeError("WebRTC DataChannel backpressure limit reached")
                 channel.send(frame)
 
             await adapter.run(
