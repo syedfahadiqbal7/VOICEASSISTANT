@@ -31,6 +31,36 @@ class WebRtcPeerError(RuntimeError):
     """The desktop WebRTC peer could not be safely created or negotiated."""
 
 
+def _send_bounded_data_channel_response(
+    channel,
+    response: dict[str, Any],
+    *,
+    on_backpressure: Callable[[], None] | None = None,
+) -> None:
+    """Send one bounded response without allowing an unbounded SCTP buffer."""
+    frame = json.dumps(
+        {"type": "remote.response", "response": response},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    if len(frame.encode("utf-8")) > _MAX_CHANNEL_MESSAGE_BYTES:
+        frame = json.dumps({
+            "type": "remote.response",
+            "response": {
+                "type": "error",
+                "message": "Remote response exceeds the secure transport size limit",
+            },
+        }, separators=(",", ":"))
+    buffered = getattr(channel, "bufferedAmount", None)
+    if type(buffered) is not int or buffered < 0:
+        raise WebRtcCommandBridgeError("WebRTC DataChannel buffer state is unavailable")
+    if buffered + len(frame.encode("utf-8")) > _MAX_BUFFERED_CHANNEL_BYTES:
+        if on_backpressure is not None:
+            on_backpressure()
+        raise WebRtcCommandBridgeError("WebRTC DataChannel backpressure limit reached")
+    channel.send(frame)
+
+
 def _validate_ice_servers(value: Any, mobile_device_id: str) -> list[dict[str, Any]]:
     if (
         not isinstance(mobile_device_id, str)
@@ -439,26 +469,11 @@ class DesktopWebRtcSession:
                 access_ticket=ticket,
             )
             def send_response(response: dict[str, Any]) -> None:
-                frame = json.dumps({
-                    "type": "remote.response", "response": response,
-                }, separators=(",", ":"), ensure_ascii=False)
-                if len(frame.encode("utf-8")) > _MAX_CHANNEL_MESSAGE_BYTES:
-                    frame = json.dumps({
-                        "type": "remote.response",
-                        "response": {
-                            "type": "error",
-                            "message": "Remote response exceeds the secure transport size limit",
-                        },
-                    }, separators=(",", ":"))
-                    self._status("remote_response_rejected")
-                frame_bytes = len(frame.encode("utf-8"))
-                buffered = getattr(channel, "bufferedAmount", None)
-                if type(buffered) is not int or buffered < 0:
-                    raise WebRtcCommandBridgeError("WebRTC DataChannel buffer state is unavailable")
-                if buffered + frame_bytes > _MAX_BUFFERED_CHANNEL_BYTES:
-                    self._status("remote_response_backpressure")
-                    raise WebRtcCommandBridgeError("WebRTC DataChannel backpressure limit reached")
-                channel.send(frame)
+                _send_bounded_data_channel_response(
+                    channel,
+                    response,
+                    on_backpressure=lambda: self._status("remote_response_backpressure"),
+                )
 
             await adapter.run(
                 requests=requests,
