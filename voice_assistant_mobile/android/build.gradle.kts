@@ -25,7 +25,7 @@ subprojects {
     plugins.withId("com.android.library") {
         extensions.configure<com.android.build.api.variant.LibraryAndroidComponentsExtension> {
             finalizeDsl { libraryExtension ->
-                libraryExtension.compileSdk = 35
+                libraryExtension.compileSdk = 36
             }
         }
     }
