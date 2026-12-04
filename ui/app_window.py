@@ -790,9 +790,9 @@ class AgenticVoiceAssistant(ctk.CTk):
             ctk.CTkLabel(
                 window,
                 text=(
-                    "Security boundary: signed signaling now establishes a WebRTC connection with an "
-                    "encrypted diagnostic-only DataChannel. Remote commands, audio/video and screen control "
-                    "remain disabled until the existing authorization and approval channel is integrated."
+                    "Security boundary: signed signaling and enrolled-device proof establish an encrypted "
+                    "WebRTC DataChannel. Allowlisted commands use the desktop loopback /ws authorization, "
+                    "RBAC, rate-limit and approval path. Remote shell, screen sharing, audio and video remain disabled."
                 ),
                 wraplength=490,
                 justify="center",
