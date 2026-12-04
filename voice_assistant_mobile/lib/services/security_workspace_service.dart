@@ -185,7 +185,7 @@ class SecurityWorkspaceService {
       );
     }
     final token = await _accessToken();
-    final uri = Uri.parse('${_apiBase.replaceFirst(RegExp(r'/+
+    final uri = Uri.parse('${_apiBase.replaceFirst(RegExp(r'/+$'), '')}$path')
         .replace(queryParameters: query);
     final headers = {
       'Authorization': 'Bearer $token',
