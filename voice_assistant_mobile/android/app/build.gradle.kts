@@ -17,6 +17,9 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.example.voice_assistant_mobile"
+        // AppAuth's manifest contribution uses this placeholder for the PKCE callback.
+        // Keep it aligned with the redirect URI registered in Keycloak and Info.plist.
+        manifestPlaceholders["appAuthRedirectScheme"] = "com.voiceassistant.mobile"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         // flutter_webrtc requires Android API 23 or later.
