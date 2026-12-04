@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "com.example.voice_assistant_mobile"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_appauth and its AndroidX dependencies require API 34+ at compile time.
+    compileSdk = maxOf(flutter.compileSdkVersion, 35)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
