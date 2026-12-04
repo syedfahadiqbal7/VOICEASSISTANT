@@ -3,7 +3,7 @@
 **Last reviewed:** 2026-12-04  
 **Repository:** [syedfahadiqbal7/VOICEASSISTANT](https://github.com/syedfahadiqbal7/VOICEASSISTANT)  
 **Status branch:** `feature/webrtc-turn-deployment-stack` (stacked on PR #88)  
-**Current implementation commit:** `29154677d352e8de27f24da97e7e4555cb9da969`  
+**Current implementation commit:** `5fe18ff396b9554f26b8d027394683e7c44b1d02`  
 **Overall status:** Hardened development build; Security & Compliance P1 backend, mobile PKCE client, Windows desktop workspace UI, authenticated workspace/approval APIs and deployment runbooks are implemented in draft PRs #87–#89. PR #89 CI is green on commit `987d70d`; live on-prem provisioning, real scan acceptance, physical-device validation and independent security review remain.
 
 > This document is the operational status record. It distinguishes source implementation, automated CI validation, and real-environment acceptance. A feature is not called production-ready merely because its code or CI job exists.
@@ -170,7 +170,7 @@ This run includes security control-plane, OIDC/RBAC, scan admission, worker and 
 
 ### 3.2 Current validation status
 
-PR #89 commit `987d70d1b7e97ced4a4d49e7060a4f3c452f2a4d` has green automated CI in [run #47284667195](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47284667195): Windows Python tests, Linux security-worker package/tests, Flutter analysis/tests, Android release APK (API 36) and unsigned iOS simulator build all passed. The follow-up progress-document commit `701505f17ce6392ce9384a88135aba8c5bbdb65b` also passed all CI jobs in [run #47291389291](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47291389291); the GitHub Release job was correctly skipped. PR #86's latest WebRTC hardening commit `3970c0d689366dd43d69bd92d8585099e79b8e42` also has green CI in [run #47290443314](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47290443314): Windows Python regression suite **603 passed**, Phase 0 smoke tests **16 passed**, Flutter analysis/tests, Android release APK and unsigned iOS simulator build all passed. The immediately preceding run caught a literal escaped newline in the new test file; it was corrected before the green run. GitHub Release was correctly skipped on these pull-request runs. CI does not replace live Keycloak/TLS deployment, physical-device, real repository scan, scanner image/rule/database validation, Windows target-machine, TURN/CGNAT or independent security acceptance.
+PR #89 commit `987d70d1b7e97ced4a4d49e7060a4f3c452f2a4d` has green automated CI in [run #47284667195](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47284667195): Windows Python tests, Linux security-worker package/tests, Flutter analysis/tests, Android release APK (API 36) and unsigned iOS simulator build all passed. The follow-up progress-document commit `701505f17ce6392ce9384a88135aba8c5bbdb65b` also passed all CI jobs in [run #47291389291](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47291389291); the GitHub Release job was correctly skipped. The coturn deployment draft PR #91 passed [CI run #47323359296](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47323359296) on head `8cf14acb841fa6aec3e3b394d9342d2414ca8bd2`: Windows regression **601 passed** (2 warnings), coturn asset tests **4 passed**, Phase 0 smoke tests **16 passed**, Linux security-worker package, Flutter analysis/tests, Android release APK and unsigned iOS simulator build all passed. GitHub Release was skipped as expected. PR #86's latest WebRTC hardening commit `3970c0d689366dd43d69bd92d8585099e79b8e42` also has green CI in [run #47290443314](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47290443314): Windows Python regression suite **603 passed**, Phase 0 smoke tests **16 passed**, Flutter analysis/tests, Android release APK and unsigned iOS simulator build all passed. The immediately preceding run caught a literal escaped newline in the new test file; it was corrected before the green run. GitHub Release was correctly skipped on these pull-request runs. CI does not replace live Keycloak/TLS deployment, physical-device, real repository scan, scanner image/rule/database validation, Windows target-machine, TURN/CGNAT or independent security acceptance.
 
 ### 3.3 Historical baseline
 
@@ -195,9 +195,9 @@ CI does not certify:
 | [#87](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/87) | Fail-closed security scan authorization scope + encrypted engagement persistence | Open, draft | Not merged |
 | [#88](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/88) | Keycloak OIDC, workspace RBAC, two-person approvals and isolated scanner pipeline | Open, draft | Not merged |
 | [#89](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/89) | Mobile PKCE + Windows device-flow Security workspace UX, authenticated workspace/approval APIs and on-prem runbooks | Open, draft | Not merged; CI green on `987d70d` |
-| [#91](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/91) | Hardened self-hosted coturn deployment assets and acceptance runbook | Open, draft | Stacked on PR #88; CI pending |
+| [#91](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/91) | Hardened self-hosted coturn deployment assets and acceptance runbook | Open, draft | Stacked on PR #88; CI green on `8cf14ac` |
 
-PR #86 depends on PR #85. PR #87 is stacked on PR #86, PR #88 on PR #87, and PR #89 on PR #88. Keep all five draft until implementation review, required CI and acceptance gates are complete. Do not merge without explicit owner approval.
+PR #86 depends on PR #85. PR #87 is stacked on PR #86, PR #88 on PR #87, and PR #89 on PR #88. Keep all active PRs draft until implementation review, required CI and acceptance gates are complete. Do not merge without explicit owner approval.
 
 ## 5. Remaining work — prioritized
 
@@ -226,6 +226,7 @@ PR #86 depends on PR #85. PR #87 is stacked on PR #86, PR #88 on PR #87, and PR 
 ### P1 — Real cross-network acceptance
 
 - [x] Prepare reproducible self-hosted coturn Compose/configuration/runbook assets and static regression tests in PR #91; no server is deployed by this code change.
+- [x] PR #91 automated CI passed on `8cf14acb841fa6aec3e3b394d9342d2414ca8bd2` — [run #47323359296](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47323359296): 601 Windows regression tests, 4 coturn deployment asset tests, 16 Phase 0 smoke tests, Linux worker package, Flutter/Android and iOS simulator validation passed.
 - [ ] Deploy/configure a hardened TURN service with short-lived credentials and TLS.
 - [ ] Test desktop on broadband and phone on cellular, then reverse the network roles.
 - [ ] Test CGNAT, double NAT, UDP-blocked and restrictive outbound networks.
