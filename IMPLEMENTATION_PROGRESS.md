@@ -112,6 +112,13 @@ The current implementation is tracked in two stacked draft pull requests:
 
 **Session policy currently documented:** four-hour default active/command session; eight-hour maximum; no automatic ticket renewal. On expiry the user must establish a fresh QR session. Device revocation and peer teardown are intended to terminate access.
 
+**P0 code-review hardening on PR #86 head `3970c0d689366dd43d69bd92d8585099e79b8e42`:**
+- WebRTC response delivery is capped at 64 KiB of queued DataChannel data; exceeding the cap fails the bridge closed rather than allowing unbounded SCTP buffering.
+- Remote command frames are rejected unless the command bridge was explicitly enabled. The request queue remains bounded and rejects overflow.
+- Oversized responses are replaced with a small safe error envelope; command types remain allowlisted and request/response frames remain size-limited.
+- The mobile bridge does not automatically replay queued commands after disconnect/reconnect; the direct socket is closed when the WebRTC transport is attached.
+- Desktop QR guidance now describes the implemented authorization/RBAC/approval path accurately; remote shell, screen sharing, audio and video remain disabled.
+
 **Important remaining boundary:** TURN service deployment and real separate-network tests (including cellular, CGNAT, double NAT, restrictive networks, TURN/TCP and TURN/TLS) have not yet been certified. A successful CI build cannot prove NAT traversal on physical networks.
 
 ### 2.7 Application Security & Compliance — P1 productization branch
@@ -157,7 +164,7 @@ This run includes security control-plane, OIDC/RBAC, scan admission, worker and 
 
 ### 3.2 Current validation status
 
-PR #89 commit `987d70d1b7e97ced4a4d49e7060a4f3c452f2a4d` has green automated CI in [run #47284667195](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47284667195): Windows Python tests, Linux security-worker package/tests, Flutter analysis/tests, Android release APK (API 36) and unsigned iOS simulator build all passed. GitHub Release was correctly skipped because this is a pull-request validation run. PR #88's earlier green result remains recorded in §3.1. CI does not replace live Keycloak/TLS deployment, physical-device, real repository scan, scanner image/rule/database validation, Windows target-machine, TURN/CGNAT or independent security acceptance.
+PR #89 commit `987d70d1b7e97ced4a4d49e7060a4f3c452f2a4d` has green automated CI in [run #47284667195](https://github.com/syedfabadiqbal7/VOICEASSISTANT/actions/runs/47284667195): Windows Python tests, Linux security-worker package/tests, Flutter analysis/tests, Android release APK (API 36) and unsigned iOS simulator build all passed. PR #86's latest WebRTC hardening commit `3970c0d689366dd43d69bd92d8585099e79b8e42` also has green CI in [run #47290443314](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47290443314): Windows Python regression suite **603 passed**, Phase 0 smoke tests **16 passed**, Flutter analysis/tests, Android release APK and unsigned iOS simulator build all passed. The immediately preceding run caught a literal escaped newline in the new test file; it was corrected before the green run. GitHub Release was correctly skipped on these pull-request runs. CI does not replace live Keycloak/TLS deployment, physical-device, real repository scan, scanner image/rule/database validation, Windows target-machine, TURN/CGNAT or independent security acceptance.
 
 ### 3.3 Historical baseline
 
@@ -178,7 +185,7 @@ CI does not certify:
 | PR | Purpose | State | Merge status |
 |---|---|---|---|
 | [#85](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/85) | WebRTC peer connectivity foundation | Open, draft | Not merged |
-| [#86](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/86) | WebRTC command bridge | Open, draft | Not merged |
+| [#86](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/86) | WebRTC command bridge | Open, draft | Not merged; CI green on `3970c0d` |
 | [#87](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/87) | Fail-closed security scan authorization scope + encrypted engagement persistence | Open, draft | Not merged |
 | [#88](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/88) | Keycloak OIDC, workspace RBAC, two-person approvals and isolated scanner pipeline | Open, draft | Not merged |
 | [#89](https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/89) | Mobile PKCE + Windows device-flow Security workspace UX, authenticated workspace/approval APIs and on-prem runbooks | Open, draft | Not merged; CI green on `987d70d` |
@@ -201,13 +208,13 @@ PR #86 depends on PR #85. PR #87 is stacked on PR #86, PR #88 on PR #87, and PR 
 - [x] PR #87 security-scope foundation CI passed on `21eae95864b533442210898a48171413f42ee029` — [run #46654252222](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46654252222).
 
 - [x] Validate PR #87 implementation commit `21eae95864b533442210898a48171413f42ee029` — [CI run #46654252222](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/46654252222) passed Windows Python, Flutter/Android and iOS simulator jobs.
-- [ ] Investigate and fix any failing job; wait for the resulting CI to finish.
-- [ ] Review authorization failure, disconnect, peer-failed, DataChannel-close and desktop shutdown cleanup.
-- [ ] Verify device revocation and session expiry invalidate the command bridge promptly.
-- [ ] Verify malformed, oversized and unsupported command frames fail closed.
-- [ ] Verify queue limits/backpressure and no duplicate command execution on reconnect.
-- [ ] Verify no ticket, TURN secret, private key or sensitive payload appears in logs.
-- [ ] Check PR #85 base status and PR #86 stacked diff after all changes.
+- [x] Latest PR #86 head `3970c0d689366dd43d69bd92d8585099e79b8e42` passed [CI run #47290443314](https://github.com/syedfahadiqbal7/VOICEASSISTANT/actions/runs/47290443314); Windows Python 603/603, Phase 0 smoke 16/16, Flutter analysis/tests, Android APK and unsigned iOS simulator all passed.
+- [x] Review authorization failure, disconnect, peer-failed, DataChannel-close and desktop shutdown cleanup; invalid proof, real mobile close/revocation and desktop close paths are covered by regression tests/code review.
+- [x] Verify device revocation and session expiry invalidate the command bridge promptly; the session store rechecks enrolled identity and expiry, with regression coverage.
+- [x] Verify malformed, oversized and unsupported command frames fail closed; allowlist, envelope and size validation are covered.
+- [x] Verify queue limits/backpressure and no duplicate command replay on reconnect; request queue overflow is rejected, DataChannel buffering is capped at 64 KiB, and the mobile transport does not auto-replay commands.
+- [x] Review logging paths; session tickets, TURN credentials and private-key material are not emitted in status/log messages.
+- [x] Check PR #85 base status and PR #86 stacked diff; PR #85 CI remains green and PR #86 stays draft.
 
 ### P1 — Real cross-network acceptance
 
