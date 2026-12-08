@@ -18,7 +18,7 @@ Implemented on the work branch:
 
 ## Verification status
 
-- Hosted CI for this branch: NOT RUN / awaiting pull-request workflow.
+- Pull request: https://github.com/syedfahadiqbal7/VOICEASSISTANT/pull/92 (draft; do not merge until required checks pass).
 - Local tests in this execution environment: NOT RUN; no repository checkout or Python runtime for this GitHub branch is available through the connected source integration.
 - Do not mark this milestone verified until the pull-request Actions run succeeds.
 
