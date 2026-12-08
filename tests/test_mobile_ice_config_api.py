@@ -98,7 +98,7 @@ def test_remote_ice_endpoint_requires_https_and_rate_limits(tmp_path, monkeypatc
     insecure = TestClient(server.app, base_url="http://testserver")
     assert insecure.get("/remote/ice-servers", headers=headers).status_code == 400
 
-    server.mobile_rate_limiter = DeviceRateLimiter(max_messages=1, max_user_messages=1)
+    monkeypatch.setattr(server, "mobile_rate_limiter", DeviceRateLimiter(max_messages=1, max_user_messages=1))
     secure = TestClient(server.app, base_url="https://testserver")
     assert secure.get("/remote/ice-servers", headers=headers).status_code == 200
     assert secure.get("/remote/ice-servers", headers=headers).status_code == 429
