@@ -26,6 +26,7 @@ from mobile_api.tls_config import TLSCertificateError, validate_tls_certificate
 from mobile_api.remote_sessions import RemoteSessionError, RemoteSessionStore
 from mobile_api.signaling import canonical_json
 from mobile_api.remote_signaling import create_remote_signaling_router
+from mobile_api.ice_config import IceConfigurationError, build_ice_server_config
 from agent.remote_identity import RemoteIdentityError, get_remote_identity_store
 
 logger = logging.getLogger("voiceassistant.mobile_api")
@@ -236,6 +237,39 @@ async def revoke_remote_session(request: Request):
 async def remote_session_status(request: Request):
     _require_loopback(request)
     return remote_session_store.snapshot()
+
+
+@app.get("/remote/ice-servers")
+async def remote_ice_servers(request: Request):
+    """Return STUN endpoints and short-lived TURN credentials to an active paired device."""
+    _require_https_pairing_request(request)
+    session_id = request.headers.get("x-voiceassistant-session-id", "")
+    access_ticket = request.headers.get("x-voiceassistant-session-ticket", "")
+    device_id = request.headers.get("x-voiceassistant-device-id", "")
+    if not session_id or not access_ticket or not device_id:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=401, detail="A device-bound remote session is required")
+    if not remote_session_store.authenticate(
+        session_id=session_id,
+        device_id=device_id,
+        access_ticket=access_ticket,
+        registry=mobile_devices,
+    ):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=401, detail="Remote session is expired, revoked or unauthorized")
+    principal = mobile_devices.get_device_principal(device_id)
+    if not principal:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=401, detail="Paired device is no longer authorized")
+    decision = mobile_rate_limiter.consume(device_id, "remote_ice_config")
+    if not decision.allowed:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=429, detail="ICE configuration request rate limit exceeded")
+    try:
+        return build_ice_server_config(device_id)
+    except IceConfigurationError as error:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=503, detail="ICE service is not configured") from error
 
 
 @app.get("/pairing/pending")
