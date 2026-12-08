@@ -8,7 +8,7 @@ class IceServerConfiguration {
   final DateTime expiresAt;
   final int credentialTtlSeconds;
 
-  static IceServerConfiguration fromJson(dynamic value, {DateTime? now}) {
+  static IceServerConfiguration fromJson(dynamic value, {DateTime? now, String? expectedDeviceId}) {
     if (value is! Map || value.keys.toSet().difference({'ice_servers', 'expires_at_ms', 'credential_ttl_seconds'}).isNotEmpty || value.keys.toSet().length != 3) {
       throw const FormatException('ICE configuration has an invalid shape');
     }
@@ -40,7 +40,73 @@ class IceServerConfiguration {
       final credential = raw['credential'];
       final credentialType = raw['credentialType'];
       if (usesTurn) {
-        if (username is! String || username.isEmpty || username.length > 256 || credential is! String || credential.isEmpty || credential.length > 256 || credentialType != 'password') throw const FormatException('TURN credentials are missing or invalid');
+        if (username is! String ||
+            !RegExp(r'^[0-9]{10}:[0-9a-f]{32}
+      } else if (username != null || credential != null || credentialType != null) {
+        throw const FormatException('STUN entries must not contain credentials');
+      }
+      final server = <String, dynamic>{'urls': normalized};
+      if (usesTurn) { server['username'] = username; server['credential'] = credential; server['credentialType'] = credentialType; }
+      servers.add(server);
+    }
+    return IceServerConfiguration._(iceServers: List.unmodifiable(servers), expiresAt: expiry, credentialTtlSeconds: ttl);
+  }
+
+  static void _validateIceUrl(String value) {
+    final match = RegExp(r'^(stun|stuns|turn|turns):([^?#]+)(?:\?([^#]+))?$').firstMatch(value);
+    if (match == null) throw const FormatException('ICE URL scheme or format is unsupported');
+    final scheme = match.group(1)!;
+    final authority = match.group(2)!;
+    final query = match.group(3);
+    if (authority.contains('@') || authority.contains('/') || authority.contains('\\') || authority.trim() != authority || authority.isEmpty) throw const FormatException('ICE URL authority is invalid');
+    if (query != null) {
+      if ((scheme != 'turn' && scheme != 'turns') || (query != 'transport=udp' && query != 'transport=tcp')) throw const FormatException('ICE URL query is unsupported');
+    }
+    final hostPort = Uri.parse('//$authority');
+    if (hostPort.host.isEmpty || hostPort.userInfo.isNotEmpty) throw const FormatException('ICE URL host is invalid');
+    final port = hostPort.port;
+    if (hostPort.hasPort && (port < 1 || port > 65535)) throw const FormatException('ICE URL port is invalid');
+  }
+
+  static Future<IceServerConfiguration> fetch({required Uri desktopEndpoint, required String sessionId, required String accessTicket, required String deviceId, HttpClient? httpClient}) async {
+    if (desktopEndpoint.scheme != 'https' || desktopEndpoint.host.isEmpty || desktopEndpoint.userInfo.isNotEmpty || desktopEndpoint.hasQuery || desktopEndpoint.hasFragment || (desktopEndpoint.path.isNotEmpty && desktopEndpoint.path != '/') || sessionId.isEmpty || accessTicket.isEmpty || deviceId.isEmpty) {
+      throw const FormatException('A trusted HTTPS endpoint and active remote session are required');
+    }
+    final client = httpClient ?? (HttpClient()..connectionTimeout = const Duration(seconds: 5));
+    final ownsClient = httpClient == null;
+    try {
+      final request = await client.getUrl(desktopEndpoint.replace(path: '/remote/ice-servers')).timeout(const Duration(seconds: 5));
+      request.followRedirects = false;
+      request.headers..set('x-voiceassistant-session-id', sessionId)..set('x-voiceassistant-session-ticket', accessTicket)..set('x-voiceassistant-device-id', deviceId)..set(HttpHeaders.acceptHeader, ContentType.json.mimeType);
+      final response = await request.close().timeout(const Duration(seconds: 5));
+      if (response.isRedirect || !(response.headers.value(HttpHeaders.cacheControlHeader) ?? '').contains('no-store')) throw const FormatException('ICE response caching policy is invalid');
+      final bytes = await response.fold<List<int>>(<int>[], (buffer, chunk) {
+        if (buffer.length + chunk.length > 32768) throw const FormatException('ICE response is too large');
+        buffer.addAll(chunk); return buffer;
+      }).timeout(const Duration(seconds: 5));
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (response.statusCode < 200 || response.statusCode >= 300) throw StateError('Desktop rejected ICE configuration request');
+      return IceServerConfiguration.fromJson(decoded, expectedDeviceId: deviceId);
+    } finally { if (ownsClient) client.close(force: true); }
+  }
+}).hasMatch(username) ||
+            credential is! String ||
+            credentialType != 'password') {
+          throw const FormatException('TURN credentials are missing or invalid');
+        }
+        if (expectedDeviceId != null && !username.endsWith(':$expectedDeviceId')) {
+          throw const FormatException('TURN credential is bound to a different device');
+        }
+        try {
+          if (base64.decode(credential).length != 20) {
+            throw const FormatException('TURN credential has an invalid length');
+          }
+        } catch (_) {
+          throw const FormatException('TURN credential is malformed');
+        }
+        if (int.parse(username.split(':').first) != expiry.millisecondsSinceEpoch ~/ 1000) {
+          throw const FormatException('TURN credential expiry does not match the ICE response');
+        }
       } else if (username != null || credential != null || credentialType != null) {
         throw const FormatException('STUN entries must not contain credentials');
       }
