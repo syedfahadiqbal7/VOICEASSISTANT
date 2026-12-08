@@ -71,6 +71,8 @@ def test_remote_ice_endpoint_returns_device_bound_short_lived_turn_credentials(t
         "/remote/ice-servers", headers=headers,
     )
     assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store, private"
+    assert response.headers["pragma"] == "no-cache"
     payload = response.json()
     assert payload["ice_servers"][0]["urls"] == ["stun:stun.example.test:3478"]
     turn = payload["ice_servers"][1]
