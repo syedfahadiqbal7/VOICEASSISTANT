@@ -40,6 +40,7 @@ class RemoteSignalingService {
   String _desktopPublicKey = '';
   int _outgoingSequence = 0;
   int _incomingSequence = 0;
+  Future<void> _incomingQueue = Future<void>.value();
   bool _closed = true;
 
   bool get isConnected => !_closed && _channel != null;
@@ -76,6 +77,7 @@ class RemoteSignalingService {
     _desktopPublicKey = desktopPublicKey;
     _outgoingSequence = 0;
     _incomingSequence = 0;
+    _incomingQueue = Future<void>.value();
     _closed = false;
 
     final endpoint = desktopEndpoint.replace(
@@ -93,12 +95,6 @@ class RemoteSignalingService {
       pingInterval: const Duration(seconds: 20),
     );
     _channel = channel;
-    try {
-      await channel.ready.timeout(const Duration(seconds: 5));
-    } catch (_) {
-      await close();
-      rethrow;
-    }
     _subscription = channel.stream.listen(
       _handleFrame,
       onError: (Object error, StackTrace stack) {
@@ -139,37 +135,37 @@ class RemoteSignalingService {
   }
 
   void _handleFrame(dynamic raw) {
-    try {
-      if (raw is! String || utf8.encode(raw).length > 64 * 1024) {
-        throw const FormatException('Remote signaling frame is invalid or too large');
-      }
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) {
-        throw const FormatException('Remote signaling envelope must be an object');
-      }
-      final envelope = Map<String, dynamic>.from(decoded);
-      verifyDesktopEnvelope(
-        envelope,
-        expectedSenderId: _desktopIdentityId,
-        expectedRecipientId: _deviceId,
-        expectedSessionId: _sessionId,
-        publicKey: _desktopPublicKey,
-        previousSequence: _incomingSequence,
-      ).then((verified) {
+    // Preserve wire order while signature verification runs asynchronously.
+    _incomingQueue = _incomingQueue.then((_) async {
+      if (_closed) return;
+      try {
+        if (raw is! String || utf8.encode(raw).length > 64 * 1024) {
+          throw const FormatException('Remote signaling frame is invalid or too large');
+        }
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map) {
+          throw const FormatException('Remote signaling envelope must be an object');
+        }
+        final envelope = Map<String, dynamic>.from(decoded);
+        final verified = await verifyDesktopEnvelope(
+          envelope,
+          expectedSenderId: _desktopIdentityId,
+          expectedRecipientId: _deviceId,
+          expectedSessionId: _sessionId,
+          publicKey: _desktopPublicKey,
+          previousSequence: _incomingSequence,
+        );
         if (_closed) return;
         _incomingSequence = verified['sequence'] as int;
         onEnvelope?.call(verified);
         if (verified['message_type'] == 'session.end') {
-          unawaited(close(notify: true));
+          await close(notify: true);
         }
-      }).catchError((Object error) {
+      } catch (error) {
         if (!_closed) onError?.call(error);
-        unawaited(close(notify: true));
-      });
-    } catch (error) {
-      if (!_closed) onError?.call(error);
-      unawaited(close(notify: true));
-    }
+        await close(notify: true);
+      }
+    });
   }
 
   @visibleForTesting
