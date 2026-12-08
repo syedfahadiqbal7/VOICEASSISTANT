@@ -8,13 +8,13 @@
 
 ## Completed in this workstream
 
-### Authenticated ICE configuration
+### Authenticated ICE configuration endpoint
 
-- Added strict STUN/TURN URL validation and coturn REST short-lived credentials bound to expiry and device ID.
+- Added strict STUN/TURN URL validation and Coturn REST short-lived credentials bound to expiry and device ID.
 - Added HTTPS-only GET /remote/ice-servers, protected by active device-bound remote-session tickets and per-device rate limiting.
 - Shared TURN secret is never returned to clients.
 - Responses use Cache-Control: no-store, private and Pragma: no-cache.
-- Added unit/API regression tests and included them in Windows CI.
+- Added Python unit/API regression tests and included them in Windows CI.
 
 ### Self-hosted Coturn deployment foundation
 
@@ -24,25 +24,39 @@
 - Added tests/test_turn_deployment.py to validate Compose YAML and security-sensitive deployment invariants.
 - Added the deployment test to the Windows CI regression command.
 
+### Mobile ICE configuration client foundation
+
+- Added IceServerConfiguration with strict response shape, URL scheme/authority/query, expiry, TURN credential format, device binding, and cache-policy validation.
+- Added authenticated HTTPS fetch support using the active session ID, ticket, and paired device ID; redirects are rejected and response size/time are bounded.
+- Added Flutter unit tests for valid STUN/TURN parsing, expired/overlong credentials, malformed URLs, embedded credentials, mismatched device binding, and HTTPS-only endpoint enforcement.
+- This client currently prepares validated ICE configuration only. It is not yet connected to RTCPeerConnection or a DataChannel.
+
 ## Verification
 
-- CI run #778 (run ID 48036604927) succeeded on the ICE endpoint no-store change:
+- CI run #778 (run ID 48036604927) succeeded:
   - Windows Python regression suite: 542 passed.
   - Phase 0 smoke tests: 16 passed.
   - Flutter analyzer and 38 tests passed.
   - Android release APK build passed.
   - Unsigned iOS Simulator build passed.
-- The Coturn Compose/test additions were committed after run #778 and are awaiting a fresh hosted CI run. Do not mark the deployment foundation CI-verified until that run passes.
-- No Coturn server has been provisioned or started from this environment. No live TLS, public firewall, relay allocation, or separate-NAT test has been performed.
+- CI run #782 (run ID 48040030668) succeeded after the Coturn deployment additions:
+  - Windows Python regression test step passed.
+  - Phase 0 smoke test step passed.
+  - Flutter analyzer and test step passed.
+  - Android APK build passed.
+  - Unsigned iOS Simulator validation passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- The mobile ICE configuration client and its tests were added after run #782. Their hosted CI validation is still pending; no successful run has yet been observed for these latest Flutter changes.
+- No Coturn server has been provisioned or started. No live TLS, public firewall, relay allocation, or separate-NAT test has been performed.
 
 ## Remaining cross-network implementation
 
-1. Validate the Coturn deployment Compose/test additions in hosted CI.
+1. Obtain hosted CI validation for the latest mobile ICE configuration client and tests.
 2. Provision a public/self-hosted Coturn host, DNS, certificate, firewall and protected shared secret; verify real relay allocations.
-3. Integrate ICE configuration into Flutter and implement RTCPeerConnection lifecycle and DataChannel transport.
+3. Add Flutter flutter_webrtc RTCPeerConnection lifecycle and DataChannel transport using the validated ICE configuration.
 4. Implement a desktop WebRTC peer (likely aiortc) and bridge only explicitly authorized command messages to the existing desktop bridge.
 5. Bind both peers to the signed ephemeral-key handshake and AEAD; bind DataChannel sessions to the existing device-bound remote-session identity.
 6. Add reconnect, ICE restart, revocation propagation, and TURN credential refresh.
 7. Run Windows desktop runtime tests and real mobile/desktop acceptance tests across separate NATs, including forced TURN relay.
 
-Current capability remains authenticated signaling plus an ICE-configuration endpoint and deployment scaffolding. Cross-network mobile-to-PC command/control is NOT yet operational.
+Current capability remains authenticated signaling, short-lived ICE credentials, Coturn deployment scaffolding, and a mobile ICE configuration client foundation. Cross-network mobile-to-PC command/control is NOT yet operational.
