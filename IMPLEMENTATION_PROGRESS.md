@@ -46,17 +46,23 @@
   - Android APK build passed.
   - Unsigned iOS Simulator validation passed.
   - GitHub Release was skipped as expected for a non-tag workflow event.
-- The mobile ICE configuration client and its tests were added after run #782. Their hosted CI validation is still pending; no successful run has yet been observed for these latest Flutter changes.
+- CI run #796 (run ID 48044398057, head a2d8e312c919f2ce3e48179387bfb51913c0fc36) succeeded after the mobile ICE configuration client and tests were added:
+  - Windows Python regression suite: 546 passed.
+  - Phase 0 smoke tests: 16 passed, 0 failed.
+  - Flutter analyzer passed and all 44 Flutter tests passed.
+  - Android APK build passed.
+  - Unsigned iOS Simulator build passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- CI emitted forward-compatibility warnings that the current Android Gradle, Kotlin and Gradle versions will need upgrades before future Flutter releases; these are warnings, not failures.
 - No Coturn server has been provisioned or started. No live TLS, public firewall, relay allocation, or separate-NAT test has been performed.
 
 ## Remaining cross-network implementation
 
-1. Obtain hosted CI validation for the latest mobile ICE configuration client and tests.
-2. Provision a public/self-hosted Coturn host, DNS, certificate, firewall and protected shared secret; verify real relay allocations.
-3. Add Flutter flutter_webrtc RTCPeerConnection lifecycle and DataChannel transport using the validated ICE configuration.
-4. Implement a desktop WebRTC peer (likely aiortc) and bridge only explicitly authorized command messages to the existing desktop bridge.
-5. Bind both peers to the signed ephemeral-key handshake and AEAD; bind DataChannel sessions to the existing device-bound remote-session identity.
-6. Add reconnect, ICE restart, revocation propagation, and TURN credential refresh.
-7. Run Windows desktop runtime tests and real mobile/desktop acceptance tests across separate NATs, including forced TURN relay.
+1. Provision a public/self-hosted Coturn host, DNS, certificate, firewall and protected shared secret; verify real relay allocations.
+2. Integrate Flutter flutter_webrtc RTCPeerConnection lifecycle and DataChannel transport using the validated ICE configuration.
+3. Implement a desktop WebRTC peer (likely aiortc) and bridge only explicitly authorized command messages to the existing desktop bridge.
+4. Bind both peers to the signed ephemeral-key handshake and AEAD; bind DataChannel sessions to the existing device-bound remote-session identity.
+5. Add reconnect, ICE restart, revocation propagation, and TURN credential refresh.
+6. Run Windows desktop runtime tests and real mobile/desktop acceptance tests across separate NATs, including forced TURN relay.
 
 Current capability remains authenticated signaling, short-lived ICE credentials, Coturn deployment scaffolding, and a mobile ICE configuration client foundation. Cross-network mobile-to-PC command/control is NOT yet operational.
