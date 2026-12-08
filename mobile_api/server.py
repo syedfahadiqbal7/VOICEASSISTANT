@@ -13,7 +13,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 from mobile_api.connection_manager import manager
@@ -240,8 +240,10 @@ async def remote_session_status(request: Request):
 
 
 @app.get("/remote/ice-servers")
-async def remote_ice_servers(request: Request):
+async def remote_ice_servers(request: Request, response: Response):
     """Return STUN endpoints and short-lived TURN credentials to an active paired device."""
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Pragma"] = "no-cache"
     _require_https_pairing_request(request)
     session_id = request.headers.get("x-voiceassistant-session-id", "")
     access_ticket = request.headers.get("x-voiceassistant-session-ticket", "")
