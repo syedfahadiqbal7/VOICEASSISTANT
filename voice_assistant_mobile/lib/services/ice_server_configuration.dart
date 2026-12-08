@@ -65,11 +65,11 @@ class IceServerConfiguration {
     final hostPort = Uri.parse('//$authority');
     if (hostPort.host.isEmpty || hostPort.userInfo.isNotEmpty) throw const FormatException('ICE URL host is invalid');
     final port = hostPort.port;
-    if (port < 1 || port > 65535) throw const FormatException('ICE URL port is invalid');
+    if (hostPort.hasPort && (port < 1 || port > 65535)) throw const FormatException('ICE URL port is invalid');
   }
 
   static Future<IceServerConfiguration> fetch({required Uri desktopEndpoint, required String sessionId, required String accessTicket, required String deviceId, HttpClient? httpClient}) async {
-    if (desktopEndpoint.scheme != 'https' || desktopEndpoint.host.isEmpty || desktopEndpoint.userInfo.isNotEmpty || desktopEndpoint.hasQuery || desktopEndpoint.hasFragment || sessionId.isEmpty || accessTicket.isEmpty || deviceId.isEmpty) {
+    if (desktopEndpoint.scheme != 'https' || desktopEndpoint.host.isEmpty || desktopEndpoint.userInfo.isNotEmpty || desktopEndpoint.hasQuery || desktopEndpoint.hasFragment || (desktopEndpoint.path.isNotEmpty && desktopEndpoint.path != '/') || sessionId.isEmpty || accessTicket.isEmpty || deviceId.isEmpty) {
       throw const FormatException('A trusted HTTPS endpoint and active remote session are required');
     }
     final client = httpClient ?? (HttpClient()..connectionTimeout = const Duration(seconds: 5));
