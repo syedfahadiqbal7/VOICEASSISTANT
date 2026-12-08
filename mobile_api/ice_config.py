@@ -37,8 +37,8 @@ def _parse_urls(raw: str, *, expected: set[str]) -> list[str]:
         if parsed.scheme.lower() not in expected or parsed.fragment or parsed.username or parsed.password:
             raise IceConfigurationError("ICE URL has an unsupported scheme or embedded credentials")
         authority = parsed.path.split("?", 1)[0]
-        host_parts = urlsplit("//" + authority)
         try:
+            host_parts = urlsplit("//" + authority)
             hostname = host_parts.hostname
             port = host_parts.port
         except ValueError as error:
