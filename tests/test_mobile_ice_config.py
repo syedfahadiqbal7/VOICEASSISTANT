@@ -54,6 +54,7 @@ def test_stun_only_does_not_require_turn_secret():
 @pytest.mark.parametrize("urls", [
     "http://turn.example.test",
     "turn://user:password@turn.example.test",
+    "turn:user:password@turn.example.test:3478",
     "turn:turn.example.test#fragment",
     "turn:turn.example.test?transport=udp&secret=x",
     "turn:turn.example.test:99999",
