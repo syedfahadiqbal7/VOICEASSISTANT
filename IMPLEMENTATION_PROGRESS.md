@@ -31,6 +31,16 @@
 - Added Flutter unit tests for valid STUN/TURN parsing, expired/overlong credentials, malformed URLs, embedded credentials, mismatched device binding, and HTTPS-only endpoint enforcement.
 - This client currently prepares validated ICE configuration only. It is not yet connected to RTCPeerConnection or a DataChannel.
 
+### Mobile signed signaling client foundation
+
+- Added `RemoteSignalingService` for the authenticated mobile signaling WebSocket at `/remote/signaling/mobile/{session_id}`.
+- Connects only through the trusted HTTPS desktop endpoint upgraded to WSS and sends the device ID, session ID, and short-lived session ticket in authentication headers.
+- Signs outbound SDP/ICE signaling envelopes with the paired mobile Ed25519 identity and verifies inbound desktop signatures against the pinned desktop public key.
+- Enforces session/sender/recipient binding, bounded message lifetime, supported signaling message types, canonical signatures, and monotonically increasing sequence numbers.
+- Serializes both inbound verification and outbound signing/sends so asynchronous crypto cannot reorder protocol sequence numbers.
+- Added unit tests for valid signatures, identity/session mismatch, expiry, replay/out-of-order sequence, unsupported message types, tampering, and malformed signatures.
+- This is a signaling transport foundation only. It is not yet wired into the mobile connection lifecycle and does not create an RTCPeerConnection or DataChannel.
+
 ## Verification
 
 - CI run #778 (run ID 48036604927) succeeded:
@@ -54,12 +64,13 @@
   - Unsigned iOS Simulator build passed.
   - GitHub Release was skipped as expected for a non-tag workflow event.
 - CI emitted forward-compatibility warnings that the current Android Gradle, Kotlin and Gradle versions will need upgrades before future Flutter releases; these are warnings, not failures.
+- CI run #642 (run ID 48064260319, head b5793599a3b4e07038e9850da44550fa294e944f) is validating the signed mobile signaling client and its tests. Flutter Analyze and Test have passed; Android APK build and Windows Python regression tests were still running when this document was updated, and the iOS Simulator job was queued.
 - No Coturn server has been provisioned or started. No live TLS, public firewall, relay allocation, or separate-NAT test has been performed.
 
 ## Remaining cross-network implementation
 
 1. Provision a public/self-hosted Coturn host, DNS, certificate, firewall and protected shared secret; verify real relay allocations.
-2. Integrate Flutter flutter_webrtc RTCPeerConnection lifecycle and DataChannel transport using the validated ICE configuration.
+2. Wire the mobile signed signaling client into the remote-session lifecycle and add Flutter flutter_webrtc RTCPeerConnection lifecycle and DataChannel transport using the validated ICE configuration.
 3. Implement a desktop WebRTC peer (likely aiortc) and bridge only explicitly authorized command messages to the existing desktop bridge.
 4. Bind both peers to the signed ephemeral-key handshake and AEAD; bind DataChannel sessions to the existing device-bound remote-session identity.
 5. Add reconnect, ICE restart, revocation propagation, and TURN credential refresh.
