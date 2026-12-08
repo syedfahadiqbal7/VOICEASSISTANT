@@ -79,7 +79,7 @@ class IceServerConfiguration {
     final scheme = match.group(1)!;
     final authority = match.group(2)!;
     final query = match.group(3);
-    if (authority.contains('@') || authority.contains('/') || authority.contains('\\\\') || authority.trim() != authority || authority.isEmpty) {
+    if (authority.contains('@') || authority.contains('/') || authority.contains(String.fromCharCode(92)) || authority.trim() != authority || authority.isEmpty) {
       throw const FormatException('ICE URL authority is invalid');
     }
     if (query != null && ((scheme != 'turn' && scheme != 'turns') || (query != 'transport=udp' && query != 'transport=tcp'))) {
