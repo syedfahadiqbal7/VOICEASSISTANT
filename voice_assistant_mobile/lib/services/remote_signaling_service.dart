@@ -41,6 +41,7 @@ class RemoteSignalingService {
   int _outgoingSequence = 0;
   int _incomingSequence = 0;
   Future<void> _incomingQueue = Future<void>.value();
+  Future<void> _outgoingQueue = Future<void>.value();
   bool _closed = true;
 
   bool get isConnected => !_closed && _channel != null;
@@ -78,6 +79,7 @@ class RemoteSignalingService {
     _outgoingSequence = 0;
     _incomingSequence = 0;
     _incomingQueue = Future<void>.value();
+    _outgoingQueue = Future<void>.value();
     _closed = false;
 
     final endpoint = desktopEndpoint.replace(
@@ -109,6 +111,18 @@ class RemoteSignalingService {
   Future<void> send({
     required String messageType,
     required Map<String, dynamic> payload,
+  }) {
+    final operation = _outgoingQueue.then(
+      (_) => _sendInOrder(messageType: messageType, payload: payload),
+    );
+    // A rejected send must not permanently poison the serialization queue.
+    _outgoingQueue = operation.catchError((Object _) {});
+    return operation;
+  }
+
+  Future<void> _sendInOrder({
+    required String messageType,
+    required Map<String, dynamic> payload,
   }) async {
     final channel = _channel;
     if (_closed || channel == null) {
@@ -120,11 +134,12 @@ class RemoteSignalingService {
     if (_outgoingSequence >= 9007199254740991) {
       throw StateError('Remote signaling sequence is exhausted');
     }
+    final sequence = ++_outgoingSequence;
     final envelope = await SignalingEnvelopeService(identity: _identity).create(
       senderId: _deviceId,
       recipientId: _desktopIdentityId,
       sessionId: _sessionId,
-      sequence: ++_outgoingSequence,
+      sequence: sequence,
       messageType: messageType,
       payload: payload,
     );
