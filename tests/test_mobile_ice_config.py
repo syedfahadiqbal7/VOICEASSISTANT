@@ -58,6 +58,7 @@ def test_stun_only_does_not_require_turn_secret():
     "turn:turn.example.test#fragment",
     "turn:turn.example.test?transport=udp&secret=x",
     "turn:turn.example.test:99999",
+    "turn:[2001:db8::1",
 ])
 def test_rejects_unsafe_turn_urls(urls):
     with pytest.raises(IceConfigurationError):
