@@ -15,6 +15,7 @@ Implemented on the work branch:
 3. Added unit and API tests for credential generation, secret non-disclosure, malformed URL rejection, TTL bounds, HTTPS enforcement, revoked sessions, and rate limiting.
 4. Added the new tests to the Windows GitHub Actions test command.
 5. Added docs/REMOTE_ICE_TURN.md with deployment variables, coturn credential format, endpoint contract, and integration boundaries.
+6. Added no-store response headers so intermediaries do not cache temporary TURN credentials.
 
 ## Verification status
 
