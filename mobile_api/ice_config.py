@@ -23,12 +23,17 @@ _DEVICE_ID = re.compile(r"^[0-9a-f]{32}$")
 
 
 def _parse_urls(raw: str, *, expected: set[str]) -> list[str]:
+    if not isinstance(raw, str):
+        raise IceConfigurationError("ICE URL configuration must be text")
     values = [item.strip() for item in raw.split(",") if item.strip()]
     if len(values) > 8:
         raise IceConfigurationError("At most eight ICE URLs may be configured")
     result: list[str] = []
     for value in values:
-        parsed = urlsplit(value)
+        try:
+            parsed = urlsplit(value)
+        except ValueError as error:
+            raise IceConfigurationError("ICE URL is malformed") from error
         if parsed.scheme.lower() not in expected or parsed.fragment or parsed.username or parsed.password:
             raise IceConfigurationError("ICE URL has an unsupported scheme or embedded credentials")
         authority = parsed.path.split("?", 1)[0]
