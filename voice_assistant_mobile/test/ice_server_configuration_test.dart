@@ -3,14 +3,22 @@ import 'package:voice_assistant_mobile/services/ice_server_configuration.dart';
 
 void main() {
   final now = DateTime.utc(2026, 12, 8, 10);
-  Map<String, dynamic> payload({int ttl = 300, int? expiry, List<dynamic>? servers}) {\n    final expiresAtMs = expiry ?? now.add(Duration(seconds: ttl)).millisecondsSinceEpoch;\n    return {
-    'ice_servers': servers ?? [
-      {'urls': ['stun:stun.example.com:3478']},
-      {'urls': ['turn:turn.example.com:3478?transport=udp', 'turns:turn.example.com:5349?transport=tcp'], 'username': '${expiresAtMs ~/ 1000}:0123456789abcdef0123456789abcdef', 'credential': 'AAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'credentialType': 'password'},
-    ],
-    'expires_at_ms': expiresAtMs,
-    'credential_ttl_seconds': ttl,
-  };
+  Map<String, dynamic> payload({int ttl = 300, int? expiry, List<dynamic>? servers}) {
+    final expiresAtMs = expiry ?? now.add(Duration(seconds: ttl)).millisecondsSinceEpoch;
+    return {
+      'ice_servers': servers ?? [
+        {'urls': ['stun:stun.example.com:3478']},
+        {
+          'urls': ['turn:turn.example.com:3478?transport=udp', 'turns:turn.example.com:5349?transport=tcp'],
+          'username': '${expiresAtMs ~/ 1000}:0123456789abcdef0123456789abcdef',
+          'credential': 'AAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+          'credentialType': 'password',
+        },
+      ],
+      'expires_at_ms': expiresAtMs,
+      'credential_ttl_seconds': ttl,
+    };
+  }
 
   group('IceServerConfiguration', () {
     test('parses STUN and authenticated TURN entries', () {
@@ -19,7 +27,8 @@ void main() {
       expect(config.iceServers.first['urls'], ['stun:stun.example.com:3478']);
       expect(config.iceServers.last['username'], endsWith(':0123456789abcdef0123456789abcdef'));
       expect(config.iceServers.last['credentialType'], 'password');
-      expect(config.credentialTtlSeconds, 300);\n      expect(() => IceServerConfiguration.fromJson(payload(), now: now, expectedDeviceId: 'ffffffffffffffffffffffffffffffff'), throwsFormatException);
+      expect(config.credentialTtlSeconds, 300);
+      expect(() => IceServerConfiguration.fromJson(payload(), now: now, expectedDeviceId: 'ffffffffffffffffffffffffffffffff'), throwsFormatException);
     });
     test('rejects expired credentials', () {
       expect(() => IceServerConfiguration.fromJson(payload(expiry: now.millisecondsSinceEpoch), now: now), throwsFormatException);
