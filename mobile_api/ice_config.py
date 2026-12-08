@@ -38,10 +38,16 @@ def _parse_urls(raw: str, *, expected: set[str]) -> list[str]:
             port = host_parts.port
         except ValueError as error:
             raise IceConfigurationError("ICE URL has an invalid host or port") from error
-        if not hostname or any(char.isspace() for char in hostname):
-            raise IceConfigurationError("ICE URL must contain a valid host")
+        if (
+            not hostname or host_parts.username or host_parts.password
+            or any(char.isspace() for char in hostname)
+        ):
+            raise IceConfigurationError("ICE URL must contain a valid host and no embedded credentials")
         if parsed.query:
-            query = parse_qs(parsed.query, strict_parsing=True)
+            try:
+                query = parse_qs(parsed.query, strict_parsing=True)
+            except ValueError as error:
+                raise IceConfigurationError("ICE URL query is malformed") from error
             if set(query) != {"transport"} or len(query["transport"]) != 1 or query["transport"][0] not in {"udp", "tcp"}:
                 raise IceConfigurationError("ICE URL query may only specify transport=udp or transport=tcp")
         if value not in result:
@@ -70,6 +76,10 @@ def build_ice_server_config(
     if not stun_urls and not turn_urls:
         raise IceConfigurationError("No STUN or TURN servers are configured")
 
+    now = int(time.time()) if now_seconds is None else now_seconds
+    if type(now) is not int or now < 0:
+        raise IceConfigurationError("Invalid credential clock")
+
     servers: list[dict] = []
     if stun_urls:
         servers.append({"urls": stun_urls})
@@ -87,9 +97,6 @@ def build_ice_server_config(
         secret = env.get("VOICEASSISTANT_TURN_SHARED_SECRET", "")
         if not isinstance(secret, str) or len(secret.encode("utf-8")) < 32:
             raise IceConfigurationError("TURN URLs require a shared secret of at least 32 bytes")
-        now = int(time.time()) if now_seconds is None else now_seconds
-        if type(now) is not int or now < 0:
-            raise IceConfigurationError("Invalid credential clock")
         expiry = now + expires_in
         username = f"{expiry}:{device_id}"
         digest = hmac.new(secret.encode("utf-8"), username.encode("utf-8"), hashlib.sha1).digest()
@@ -103,6 +110,6 @@ def build_ice_server_config(
 
     return {
         "ice_servers": servers,
-        "expires_at_ms": (int(time.time()) if now_seconds is None else now_seconds) * 1000 + expires_in * 1000,
+        "expires_at_ms": (now + expires_in) * 1000,
         "credential_ttl_seconds": expires_in,
     }
