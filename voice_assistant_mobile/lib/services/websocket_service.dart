@@ -13,6 +13,7 @@ import 'mobile_identity_service.dart';
 import 'signaling_envelope.dart';
 import 'ice_server_configuration.dart';
 import 'remote_signaling_service.dart';
+import 'mobile_webrtc_peer.dart';
 
 class WebSocketService extends ChangeNotifier {
   WebSocketChannel? _channel;
@@ -22,11 +23,14 @@ class WebSocketService extends ChangeNotifier {
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
   RemoteSignalingService? _remoteSignaling;
   IceServerConfiguration? _remoteIceConfiguration;
+  MobileWebRtcPeer? _remoteWebRtcPeer;
 
   /// Receives verified desktop SDP/ICE envelopes once a WebRTC peer is attached.
   Function(Map<String, dynamic>)? onRemoteSignalingEnvelope;
 
   bool get isRemoteSignalingConnected => _remoteSignaling?.isConnected == true;
+  bool get isRemoteWebRtcConnected => _remoteWebRtcPeer?.isConnected == true;
+  bool get isRemoteDataChannelOpen => _remoteWebRtcPeer?.isDataChannelOpen == true;
   List<Map<String, dynamic>> get remoteIceServers =>
       _remoteIceConfiguration?.iceServers ?? const [];
 
@@ -174,6 +178,9 @@ class WebSocketService extends ChangeNotifier {
   }
 
   Future<void> _closeRemoteTransport() async {
+    final peer = _remoteWebRtcPeer;
+    _remoteWebRtcPeer = null;
+    if (peer != null) await peer.close();
     final signaling = _remoteSignaling;
     _remoteSignaling = null;
     _remoteIceConfiguration = null;
@@ -224,6 +231,15 @@ class WebSocketService extends ChangeNotifier {
       final signaling = RemoteSignalingService(
         identity: MobileIdentityService(),
         onEnvelope: (envelope) {
+          final peer = _remoteWebRtcPeer;
+          if (peer != null) {
+            unawaited(peer.handleSignalingEnvelope(envelope).catchError((Object error) {
+              if (generation == _connectionGeneration) {
+                lastError = 'WebRTC signaling rejected: $error';
+                notifyListeners();
+              }
+            }));
+          }
           onRemoteSignalingEnvelope?.call(envelope);
           if (envelope['message_type'] == 'session.end') {
             unawaited(_clearRemoteSessionCredentials());
@@ -262,6 +278,35 @@ class WebSocketService extends ChangeNotifier {
       await _closeRemoteTransport();
       notifyListeners();
     }
+  }
+
+  /// Starts the mobile offerer only after the UI/user flow explicitly requests it.
+  /// A desktop signaling peer must already be attached to the same session.
+  Future<void> startRemoteWebRtc() async {
+    if (!isConnected || !isRemoteSignalingConnected || _remoteIceConfiguration == null) {
+      throw StateError('Authenticated remote session, signaling, and ICE configuration are required');
+    }
+    if (_remoteWebRtcPeer != null) {
+      throw StateError('Remote WebRTC peer is already initialized');
+    }
+    final peer = MobileWebRtcPeer(
+      iceServers: _remoteIceConfiguration!.iceServers,
+      signaling: _remoteSignaling!,
+      onStateChanged: notifyListeners,
+      onError: (error) {
+        lastError = 'Remote WebRTC transport: $error';
+        notifyListeners();
+      },
+    );
+    _remoteWebRtcPeer = peer;
+    try {
+      await peer.startAsOfferer();
+    } catch (_) {
+      if (identical(_remoteWebRtcPeer, peer)) _remoteWebRtcPeer = null;
+      await peer.close();
+      rethrow;
+    }
+    notifyListeners();
   }
 
   Future<void> sendRemoteSignaling({
