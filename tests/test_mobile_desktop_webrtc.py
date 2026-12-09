@@ -151,6 +151,60 @@ def test_desktop_peer_answers_only_one_bounded_offer_and_signs_the_answer(tmp_pa
         asyncio.run(peer._handle_offer({"type": "offer", "sdp": "v=0"}))
 
 
+def test_desktop_peer_always_closes_signaling_when_authorization_fails():
+    class SessionStore:
+        def authorize_desktop(self, **_kwargs):
+            return False
+
+    class Signaling:
+        def __init__(self):
+            self.closed = False
+        async def close(self):
+            self.closed = True
+
+    signaling = Signaling()
+    peer = DesktopWebRtcPeer(
+        session_id="b" * 32,
+        device_id="a" * 32,
+        signaling_peer=signaling,
+        session_store=SessionStore(),
+        device_registry=object(),
+        identity_store=object(),
+    )
+    with pytest.raises(PermissionError):
+        asyncio.run(peer.run())
+    assert signaling.closed is True
+
+
+def test_desktop_peer_always_closes_signaling_when_peer_creation_fails():
+    class SessionStore:
+        def authorize_desktop(self, **_kwargs):
+            return True
+
+    class Signaling:
+        def __init__(self):
+            self.closed = False
+        async def close(self):
+            self.closed = True
+
+    signaling = Signaling()
+    peer = DesktopWebRtcPeer(
+        session_id="b" * 32,
+        device_id="a" * 32,
+        signaling_peer=signaling,
+        session_store=SessionStore(),
+        device_registry=object(),
+        identity_store=object(),
+    )
+    def fail_peer_creation():
+        raise RuntimeError("ICE configuration unavailable")
+    peer._create_peer_connection = fail_peer_creation
+
+    with pytest.raises(RuntimeError, match="ICE configuration"):
+        asyncio.run(peer.run())
+    assert signaling.closed is True
+
+
 def test_local_desktop_signaling_adapter_keeps_both_directions_bounded():
     async def scenario():
         socket = _LocalSignalingSocket()
