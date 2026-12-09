@@ -47,7 +47,7 @@ def parse_ice_candidate(payload: Any):
         raise ValueError("ICE candidate fields are invalid")
     try:
         from aiortc.sdp import candidate_from_sdp
-        candidate = candidate_from_sdp(candidate_text)
+        candidate = candidate_from_sdp(candidate_text.split(":", 1)[1])
     except Exception as error:
         raise ValueError("ICE candidate syntax is invalid") from error
     candidate.sdpMid = mid
