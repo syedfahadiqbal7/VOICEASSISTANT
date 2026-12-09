@@ -29,6 +29,7 @@ from mobile_api.bridge import bridge
 from mobile_api.server import (
     start_server, stop_server, pairing_coordinator, mobile_devices,
     _create_remote_session_qr, remote_session_store,
+    start_desktop_webrtc_peer, stop_desktop_webrtc_peer,
 )
 from ui.scheduler_viewer import open_scheduler_viewer
 from ui.undo_viewer import open_undo_viewer
@@ -614,7 +615,8 @@ class AgenticVoiceAssistant(ctk.CTk):
 
             def revoke():
                 remote_session_store.revoke_session(payload["session_id"])
-                status.configure(text="Remote session revoked.")
+                stop_desktop_webrtc_peer(payload["session_id"])
+                status.configure(text="Remote session revoked; desktop WebRTC peer stopped.")
                 revoke_button.configure(state="disabled")
 
             revoke_button = ctk.CTkButton(
@@ -626,6 +628,8 @@ class AgenticVoiceAssistant(ctk.CTk):
                 buttons, text="Close", command=window.destroy,
             ).pack(side="left", expand=True, fill="x", padx=6)
 
+            peer_state = {"started": False}
+
             def poll_state():
                 if not window.winfo_exists():
                     return
@@ -634,11 +638,26 @@ class AgenticVoiceAssistant(ctk.CTk):
                     status.configure(text="QR scanned? Complete the connection on the phone. Challenge is still pending.")
                     window.after(1000, poll_state)
                 elif state == "active":
-                    status.configure(text="Phone authenticated. The short-lived remote session is active.")
                     revoke_button.configure(state="normal")
+                    if not peer_state["started"]:
+                        started = start_desktop_webrtc_peer(
+                            payload["session_id"], selected["device_id"],
+                        )
+                        peer_state["started"] = started
+                        if started:
+                            status.configure(
+                                text="Phone authenticated. Desktop WebRTC peer is starting. "
+                                     "Remote commands remain disabled until the secure channel handshake is complete."
+                            )
+                        else:
+                            status.configure(
+                                text="Phone authenticated, but the desktop WebRTC peer could not start. "
+                                     "Check the desktop server and WebRTC dependency configuration."
+                            )
                     window.after(5000, poll_state)
                 else:
-                    status.configure(text="QR expired, was redeemed and closed, or the session was revoked.")
+                    stop_desktop_webrtc_peer(payload["session_id"])
+                    status.configure(text="QR expired, the session ended, or it was revoked. Desktop WebRTC peer stopped.")
                     revoke_button.configure(state="disabled")
 
             poll_state()
