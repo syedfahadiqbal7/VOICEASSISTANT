@@ -201,7 +201,7 @@ class DesktopWebRtcPeer:
             or channel.ordered is not True
             or self._data_channel is not None
         ):
-            asyncio.create_task(channel.close())
+            channel.close()
             return
         self._data_channel = channel
 
@@ -246,7 +246,7 @@ class DesktopWebRtcPeer:
         self._data_channel = None
         if channel is not None:
             try:
-                await channel.close()
+                channel.close()
             except Exception:
                 pass
         peer = self._peer_connection
