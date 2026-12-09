@@ -272,6 +272,9 @@ class WebSocketService extends ChangeNotifier {
       _remoteSignaling = signaling;
       lastError = null;
       notifyListeners();
+      // The signed remote-session QR is an explicit owner-approved action.
+      // Start negotiation automatically so both peers join the same session.
+      await startRemoteWebRtc();
     } catch (error) {
       if (generation != _connectionGeneration) return;
       lastError = 'Secure WebRTC signaling is not ready: $error';
