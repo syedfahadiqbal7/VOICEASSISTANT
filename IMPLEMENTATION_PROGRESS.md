@@ -37,7 +37,7 @@
 - Added an on-demand mobile offerer lifecycle: creates an ordered SCTP DataChannel, creates/sets a local SDP offer, sends the signed offer, applies a verified SDP answer, and exchanges bounded ICE candidates.
 - Buffers local ICE candidates until the signed SDP offer is sent, and queues bounded remote candidates received before the answer is applied.
 - Integrated the peer lifecycle with `WebSocketService`; after the owner-approved signed remote QR session establishes authenticated signaling, mobile automatically creates the SDP offer and ordered DataChannel. Peer state is exposed and peer resources are closed with remote-session cleanup.
-- The DataChannel is transport-only at this stage. Incoming application frames are deliberately drained and discarded; no commands are sent or accepted until the ephemeral-key handshake and AEAD framing are implemented.
+- The DataChannel is transport-only at this stage. Incoming application frames are deliberately drained and discarded; no commands are sent or accepted until the authenticated ephemeral-key handshake, AEAD framing, and command authorization protocol are implemented.
 - Added unit tests for ICE candidate shape, type, size, and media-index validation.
 - The desktop aiortc peer and in-process relay attachment are now implemented; end-to-end negotiation still awaits CI and real device/network validation.
 
@@ -65,6 +65,14 @@
 - Closes the signaling channel and clears transient ICE state on reconnect, manual disconnect, forgotten connection, remote-session revocation/expiry, `session.end`, and service disposal.
 - The signaling WebSocket handshake is awaited with a bounded timeout before the client reports it connected.
 - The mobile signaling client is connected to the mobile RTCPeerConnection lifecycle; the desktop peer is now attached through the same authenticated relay path.
+
+
+### Ephemeral remote-channel key schedule foundation
+
+- Added a shared X25519 + HKDF-SHA256 key schedule in Python and Dart using the same protocol domain separator, canonical context JSON, salt derivation, HKDF info string, and directional 32-byte key split.
+- Context binds the derived key material to protocol version, session ID, mobile device ID, and desktop identity ID. Mobile-to-desktop and desktop-to-mobile keys are distinct.
+- Added deterministic cross-language interoperability vectors and negative tests for malformed public-key lengths and invalid context identifiers.
+- This commit adds primitives only. It does not yet exchange handshake messages, authenticate ephemeral public keys, instantiate AES-GCM/AEAD frames, or enable DataChannel application messages. Both peers must authenticate the complete handshake transcript with their already-pinned Ed25519 identities before any derived key can be used.
 
 ## Verification
 
@@ -120,3 +128,7 @@ Current capability includes authenticated remote-session QR redemption, short-li
 - CI run #821 (run ID 48246963342, head 8632c5605519c3072540963dfb4247861892ca4f) completed successfully after desktop WebRTC peer integration: Windows dependency installation, Python security/reliability regression suite, Phase 0 smoke tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator build all passed. Release publishing was skipped as expected for a non-tag event.
 - Follow-up hardening now guarantees the desktop peer closes its local signaling attachment even when session authorization or peer-connection creation fails. ICE candidate parsing now requires a media-section reference and rejects unsupported component/protocol/port/type attributes. Added regression tests for both cleanup failure paths and candidate validation.
 - CI run #823 (run ID 48257125470) was queued for the cleanup and candidate-parser changes; additional cleanup tests were committed immediately afterward, so verify the newest branch-head CI before treating these follow-up changes as validated.
+
+- CI run #826 (run ID 48266367559, head ecfc970514a3c4bd455e914e3b5d2ed910ffc337) succeeded: Windows Python regression suite, Phase 0 smoke tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator build all passed. The real in-process aiortc DataChannel negotiation regression test is included in that run.
+
+- Follow-up key-schedule implementation is committed on the active branch: Python and Dart X25519/HKDF-SHA256 primitives plus cross-language fixed-vector tests. CI for these additions is pending; application DataChannel traffic remains disabled.
