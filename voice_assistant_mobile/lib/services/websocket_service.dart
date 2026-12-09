@@ -209,7 +209,71 @@ class WebSocketService extends ChangeNotifier {
       final identityId = await _secureStorage.read(key: 'desktop_identity_id');
       final publicKey = await _secureStorage.read(key: 'desktop_identity_public_key');
       if (identityId == null ||
-          !RegExp(r'^[0-9a-f]{32}
+          !RegExp(r'^[0-9a-f]{32}$').hasMatch(identityId) ||
+          publicKey == null ||
+          publicKey.length != 43) {
+        throw StateError('Pinned desktop identity is unavailable; scan a fresh signed QR code');
+      }
+
+      final ice = await IceServerConfiguration.fetch(
+        desktopEndpoint: desktopEndpoint,
+        sessionId: _lastRemoteSessionId,
+        accessTicket: _lastRemoteSessionTicket,
+        deviceId: _lastDeviceId,
+      );
+      if (!isConnected || generation != _connectionGeneration) return;
+
+      final signaling = RemoteSignalingService(
+        identity: MobileIdentityService(),
+        onEnvelope: (envelope) => onRemoteSignalingEnvelope?.call(envelope),
+        onError: (error) {
+          if (generation != _connectionGeneration) return;
+          lastError = 'Remote signaling failed: $error';
+          notifyListeners();
+        },
+        onDisconnected: () {
+          if (generation != _connectionGeneration) return;
+          lastError = 'Remote signaling disconnected. Reconnect the remote session.';
+          notifyListeners();
+        },
+      );
+      await signaling.connect(
+        desktopEndpoint: desktopEndpoint,
+        sessionId: _lastRemoteSessionId,
+        accessTicket: _lastRemoteSessionTicket,
+        deviceId: _lastDeviceId,
+        desktopIdentityId: identityId,
+        desktopPublicKey: publicKey,
+      );
+      if (!isConnected || generation != _connectionGeneration) {
+        await signaling.close();
+        return;
+      }
+      _remoteIceConfiguration = ice;
+      _remoteSignaling = signaling;
+      lastError = null;
+      notifyListeners();
+    } catch (error) {
+      if (generation != _connectionGeneration) return;
+      lastError = 'Secure WebRTC signaling is not ready: $error';
+      await _closeRemoteTransport();
+      notifyListeners();
+    }
+  }
+
+  Future<void> sendRemoteSignaling({
+    required String messageType,
+    required Map<String, dynamic> payload,
+  }) async {
+    final signaling = _remoteSignaling;
+    if (signaling == null || !signaling.isConnected) {
+      throw StateError('Secure remote signaling is not connected');
+    }
+    await signaling.send(messageType: messageType, payload: payload);
+  }
+
+  Future<void> _clearRemoteSessionCredentials() async {
+    await _closeRemoteTransport();
     _lastRemoteSessionId = "";
     _lastRemoteSessionTicket = "";
     _lastRemoteSessionExpiresAtMs = 0;
