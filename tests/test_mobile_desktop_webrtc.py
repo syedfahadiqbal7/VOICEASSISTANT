@@ -68,6 +68,20 @@ def test_desktop_candidate_parser_accepts_valid_and_rejects_malformed_candidates
             "sdp_m_line_index": None,
         })
 
+    with pytest.raises(ValueError, match="media section"):
+        parse_ice_candidate({
+            "candidate": "candidate:1 1 udp 2122260223 192.0.2.10 50000 typ host",
+            "sdp_mid": None,
+            "sdp_m_line_index": None,
+        })
+
+    with pytest.raises(ValueError, match="attributes"):
+        parse_ice_candidate({
+            "candidate": "candidate:1 2 udp 2122260223 192.0.2.10 50000 typ host",
+            "sdp_mid": "0",
+            "sdp_m_line_index": 0,
+        })
+
 
 def test_desktop_peer_answers_only_one_bounded_offer_and_signs_the_answer(tmp_path, monkeypatch):
     monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", "4d" * 32)
