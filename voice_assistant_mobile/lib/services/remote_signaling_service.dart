@@ -97,6 +97,12 @@ class RemoteSignalingService {
       pingInterval: const Duration(seconds: 20),
     );
     _channel = channel;
+    try {
+      await channel.ready.timeout(const Duration(seconds: 5));
+    } catch (_) {
+      await close();
+      rethrow;
+    }
     _subscription = channel.stream.listen(
       _handleFrame,
       onError: (Object error, StackTrace stack) {
