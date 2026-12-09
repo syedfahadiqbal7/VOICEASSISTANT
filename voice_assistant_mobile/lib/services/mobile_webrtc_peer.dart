@@ -28,6 +28,7 @@ class MobileWebRtcPeer {
   StreamSubscription<RTCDataChannelMessage>? _messageSubscription;
   final List<RTCIceCandidate> _pendingCandidates = [];
   final List<RTCIceCandidate> _localCandidatesBeforeOffer = [];
+  Future<void> _signalingQueue = Future<void>.value();
   bool _localDescriptionSent = false;
   bool _closed = false;
   bool _creatingOffer = false;
@@ -109,7 +110,13 @@ class MobileWebRtcPeer {
     }
   }
 
-  Future<void> handleSignalingEnvelope(Map<String, dynamic> envelope) async {
+  Future<void> handleSignalingEnvelope(Map<String, dynamic> envelope) {
+    final operation = _signalingQueue.then((_) => _handleSignalingEnvelope(envelope));
+    _signalingQueue = operation.catchError((Object _) {});
+    return operation;
+  }
+
+  Future<void> _handleSignalingEnvelope(Map<String, dynamic> envelope) async {
     if (_closed) return;
     final type = envelope['message_type'];
     final payload = envelope['payload'];
