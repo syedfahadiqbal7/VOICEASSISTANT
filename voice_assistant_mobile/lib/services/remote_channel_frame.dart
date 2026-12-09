@@ -5,7 +5,8 @@ import 'package:cryptography/cryptography.dart';
 const int _protocolVersion = 1;
 const int _headerLength = 10;
 const int _tagLength = 16;
-const int _maxSequence = 0xFFFFFFFFFFFFFFFF;
+// Keep sequence values within the cross-platform JSON safe-integer range.
+const int _maxSequence = 9007199254740991;
 const int _defaultMaxPlaintextBytes = 64 * 1024;
 const List<int> _noncePrefix = [0x56, 0x41, 0x31, 0x00];
 
