@@ -36,7 +36,7 @@
 - Added the `flutter_webrtc` dependency and a mobile RTCPeerConnection implementation using the authenticated ICE configuration and existing signed signaling client.
 - Added an on-demand mobile offerer lifecycle: creates an ordered SCTP DataChannel, creates/sets a local SDP offer, sends the signed offer, applies a verified SDP answer, and exchanges bounded ICE candidates.
 - Buffers local ICE candidates until the signed SDP offer is sent, and queues bounded remote candidates received before the answer is applied.
-- Integrated the peer lifecycle with `WebSocketService`; peer state is exposed and peer resources are closed with remote-session cleanup.
+- Integrated the peer lifecycle with `WebSocketService`; after the owner-approved signed remote QR session establishes authenticated signaling, mobile automatically creates the SDP offer and ordered DataChannel. Peer state is exposed and peer resources are closed with remote-session cleanup.
 - The DataChannel is transport-only at this stage. Incoming application frames are deliberately drained and discarded; no commands are sent or accepted until the ephemeral-key handshake and AEAD framing are implemented.
 - Added unit tests for ICE candidate shape, type, size, and media-index validation.
 - The desktop aiortc peer and in-process relay attachment are now implemented; end-to-end negotiation still awaits CI and real device/network validation.
@@ -47,7 +47,7 @@
 - The adapter reuses the same relay verification path for mobile signatures, session/device binding, sequence/replay checks, rate limits, and periodic active-session revalidation.
 - Added a desktop aiortc RTCPeerConnection worker. It receives the mobile signed SDP offer, validates it, creates and sends a signed SDP answer, and accepts bounded trickled ICE candidates.
 - Desktop ICE servers are built from the same server-side STUN/TURN environment policy and use device-bound, short-lived Coturn REST credentials. TURN shared secret remains local to the desktop/server and is not sent to the mobile peer.
-- The desktop QR session UI starts the local peer only after the device-bound session becomes active, and revocation/expiry stops the peer.
+- The desktop QR session UI starts the local peer only after the device-bound session becomes active, and revocation/expiry stops the peer. The mobile app automatically starts its offerer after the authenticated signaling channel is established.
 - Added pinned aiortc 1.17.2 and PyAV 18.1.1 dependencies; PyAV is pinned to a release with CPython 3.11 Windows ABI3 wheels. Added Windows CI tests for desktop ICE config, candidate validation, signed answer generation, and local signaling queue behavior.
 - The DataChannel is accepted only when its label and ordered mode match the protocol, but application frames are intentionally discarded. No remote commands are dispatched until the authenticated ephemeral-key handshake, AEAD framing, and command authorization protocol are implemented.
 - This is a desktop negotiation foundation, not a verified end-to-end mobile/desktop connection. No live TURN allocation or separate-NAT test has been performed.
