@@ -39,7 +39,11 @@
 - Enforces session/sender/recipient binding, bounded message lifetime, supported signaling message types, canonical signatures, and monotonically increasing sequence numbers.
 - Serializes both inbound verification and outbound signing/sends so asynchronous crypto cannot reorder protocol sequence numbers.
 - Added unit tests for valid signatures, identity/session mismatch, expiry, replay/out-of-order sequence, unsupported message types, tampering, and malformed signatures.
-- This is a signaling transport foundation only. It is not yet wired into the mobile connection lifecycle and does not create an RTCPeerConnection or DataChannel.
+- Integrated the ICE configuration and signed signaling client into `WebSocketService` for signed remote-session QR connections: after the authenticated desktop WebSocket connects, the mobile app fetches fresh device-bound ICE configuration and opens the authenticated WSS signaling channel.
+- Exposes the validated ICE server list, signaling connection state, a verified-envelope callback for the future WebRTC peer, and a typed signaling send method.
+- Closes the signaling channel and clears transient ICE state on reconnect, manual disconnect, forgotten connection, remote-session revocation/expiry, `session.end`, and service disposal.
+- The signaling WebSocket handshake is awaited with a bounded timeout before the client reports it connected.
+- This is still signaling/session lifecycle only. It does not yet create an RTCPeerConnection or DataChannel, and no desktop peer is currently attached.
 
 ## Verification
 
@@ -64,16 +68,29 @@
   - Unsigned iOS Simulator build passed.
   - GitHub Release was skipped as expected for a non-tag workflow event.
 - CI emitted forward-compatibility warnings that the current Android Gradle, Kotlin and Gradle versions will need upgrades before future Flutter releases; these are warnings, not failures.
-- CI run #642 (run ID 48064260319, head b5793599a3b4e07038e9850da44550fa294e944f) is validating the signed mobile signaling client and its tests. Flutter Analyze and Test have passed; Android APK build and Windows Python regression tests were still running when this document was updated, and the iOS Simulator job was queued.
-- No Coturn server has been provisioned or started. No live TLS, public firewall, relay allocation, or separate-NAT test has been performed.
+- CI run #650 (run ID 48065058443, head 6b2ed863525688b909641864ff4d9ccdd46e58df) succeeded after the signed mobile signaling client and tests were added:
+  - Windows Python regression suite: 546 passed.
+  - Phase 0 smoke tests: 16 passed, 0 failed.
+  - Flutter Analyze passed and all 50 Flutter tests passed.
+  - Android release APK build passed.
+  - Unsigned iOS Simulator build passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- CI run #400 (run ID 48240005049, head 8039e436e1962aac5c938edd448b6420108ecd17) succeeded after mobile session-lifecycle integration:
+  - Windows Python regression suite: 546 passed in 333.48 seconds.
+  - Phase 0 smoke tests: 16 passed, 0 failed.
+  - Flutter Analyze passed and all 50 Flutter tests passed.
+  - Android release APK build passed (67.1 MB).
+  - Unsigned iOS Simulator build passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- No Coturn server has been provisioned or started. No live TLS, public firewall, relay allocation, RTCPeerConnection/DataChannel, or separate-NAT test has been performed.
 
 ## Remaining cross-network implementation
 
 1. Provision a public/self-hosted Coturn host, DNS, certificate, firewall and protected shared secret; verify real relay allocations.
-2. Wire the mobile signed signaling client into the remote-session lifecycle and add Flutter flutter_webrtc RTCPeerConnection lifecycle and DataChannel transport using the validated ICE configuration.
-3. Implement a desktop WebRTC peer (likely aiortc) and bridge only explicitly authorized command messages to the existing desktop bridge.
+2. Add Flutter flutter_webrtc RTCPeerConnection lifecycle and DataChannel transport using the now-integrated validated ICE configuration and signed signaling callbacks.
+3. Implement a desktop WebRTC peer and bridge only explicitly authorized command messages to the existing desktop bridge. The current server signaling relay requires a local desktop-side peer; this is not yet implemented.
 4. Bind both peers to the signed ephemeral-key handshake and AEAD; bind DataChannel sessions to the existing device-bound remote-session identity.
 5. Add reconnect, ICE restart, revocation propagation, and TURN credential refresh.
 6. Run Windows desktop runtime tests and real mobile/desktop acceptance tests across separate NATs, including forced TURN relay.
 
-Current capability remains authenticated signaling, short-lived ICE credentials, Coturn deployment scaffolding, and a mobile ICE configuration client foundation. Cross-network mobile-to-PC command/control is NOT yet operational.
+Current capability includes authenticated remote-session QR redemption, short-lived ICE configuration retrieval, Coturn deployment scaffolding, and a mobile signed signaling connection bound to the remote-session lifecycle. Cross-network mobile-to-PC command/control is NOT yet operational.
