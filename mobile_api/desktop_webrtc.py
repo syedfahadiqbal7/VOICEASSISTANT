@@ -1,0 +1,287 @@
+"""Desktop-side WebRTC peer for authenticated mobile remote sessions.
+
+This module handles only SDP/ICE negotiation and a transport-only DataChannel.
+It deliberately does not dispatch remote commands until the independent
+ephemeral-key handshake and AEAD command protocol are implemented.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from typing import Any, Callable
+
+from mobile_api.ice_config import build_ice_server_config
+from mobile_api.signaling import (
+    MAX_ENVELOPE_BYTES,
+    ReplayGuard,
+    SignalingEnvelopeError,
+    create_signed_envelope,
+    verify_mobile_signaling_envelope,
+)
+
+logger = logging.getLogger("voiceassistant.desktop_webrtc")
+_MAX_SDP_BYTES = 48 * 1024
+_MAX_CANDIDATE_BYTES = 4096
+_MAX_PENDING_CANDIDATES = 128
+_DATA_CHANNEL_LABEL = "voiceassistant-control-v1"
+
+
+def parse_ice_candidate(payload: Any):
+    """Parse the strict mobile candidate schema into aiortc's candidate model."""
+    if not isinstance(payload, dict) or set(payload) != {
+        "candidate", "sdp_mid", "sdp_m_line_index",
+    }:
+        raise ValueError("ICE candidate payload has an invalid shape")
+    candidate_text = payload["candidate"]
+    mid = payload["sdp_mid"]
+    line_index = payload["sdp_m_line_index"]
+    if (
+        not isinstance(candidate_text, str)
+        or not candidate_text.startswith("candidate:")
+        or len(candidate_text) > _MAX_CANDIDATE_BYTES
+        or (mid is not None and (not isinstance(mid, str) or len(mid) > 256))
+        or (line_index is not None and (type(line_index) is not int or not 0 <= line_index <= 255))
+    ):
+        raise ValueError("ICE candidate fields are invalid")
+    try:
+        from aiortc.sdp import candidate_from_sdp
+        candidate = candidate_from_sdp(candidate_text)
+    except Exception as error:
+        raise ValueError("ICE candidate syntax is invalid") from error
+    candidate.sdpMid = mid
+    candidate.sdpMLineIndex = line_index
+    return candidate
+
+
+def build_aiortc_configuration(device_id: str, *, environ=None, now_seconds=None):
+    """Convert the same server-side ICE policy into aiortc's configuration."""
+    try:
+        from aiortc import RTCConfiguration, RTCIceServer
+    except ImportError as error:
+        raise RuntimeError(
+            "Desktop WebRTC dependencies are missing; install requirements.txt"
+        ) from error
+    config = build_ice_server_config(
+        device_id, environ=environ, now_seconds=now_seconds,
+    )
+    servers = []
+    for item in config["ice_servers"]:
+        servers.append(RTCIceServer(
+            urls=item["urls"],
+            username=item.get("username"),
+            credential=item.get("credential"),
+        ))
+    if not servers:
+        raise RuntimeError("No usable STUN/TURN servers are configured")
+    return RTCConfiguration(iceServers=servers)
+
+
+class DesktopWebRtcPeer:
+    def __init__(
+        self, *, session_id: str, device_id: str, signaling_peer,
+        session_store, device_registry, identity_store, environ=None,
+    ) -> None:
+        self.session_id = session_id
+        self.device_id = device_id
+        self.signaling_peer = signaling_peer
+        self.session_store = session_store
+        self.device_registry = device_registry
+        self.identity_store = identity_store
+        self.environ = environ
+        self._peer_connection = None
+        self._data_channel = None
+        self._replay_guard = ReplayGuard(max_entries=1024)
+        self._out_sequence = 0
+        self._pending_candidates = []
+        self._closed = False
+        self._remote_description_set = False
+
+    def _authorized(self) -> bool:
+        return self.session_store.authorize_desktop(
+            session_id=self.session_id,
+            device_id=self.device_id,
+            registry=self.device_registry,
+        )
+
+    async def run(self) -> None:
+        if not self._authorized():
+            raise PermissionError("The device-bound remote session is no longer active")
+        self._peer_connection = self._create_peer_connection()
+        self._peer_connection.on("datachannel", self._on_data_channel)
+        self._peer_connection.on("connectionstatechange", self._on_connection_state)
+        try:
+            while not self._closed:
+                raw = await self.signaling_peer.receive_text()
+                if not self._authorized():
+                    raise PermissionError("The remote session was revoked")
+                if not isinstance(raw, str) or len(raw.encode("utf-8")) > MAX_ENVELOPE_BYTES:
+                    raise ValueError("Signaling envelope exceeds its size limit")
+                envelope = json.loads(raw)
+                identity = self.identity_store.status()
+                verified = verify_mobile_signaling_envelope(
+                    envelope,
+                    registry=self.device_registry,
+                    expected_recipient_id=identity["identity_id"],
+                    expected_session_id=self.session_id,
+                    replay_guard=self._replay_guard,
+                    now_ms=int(time.time() * 1000),
+                )
+                if verified["sender_id"] != self.device_id:
+                    raise SignalingEnvelopeError("Mobile signaling sender does not match the active device")
+                await self._handle_verified_message(
+                    verified["message_type"], verified["payload"],
+                )
+        finally:
+            await self.close()
+
+    def _create_peer_connection(self):
+        try:
+            from aiortc import RTCPeerConnection
+        except ImportError as error:
+            raise RuntimeError(
+                "Desktop WebRTC dependencies are missing; install requirements.txt"
+            ) from error
+        configuration = build_aiortc_configuration(
+            self.device_id, environ=self.environ,
+        )
+        return RTCPeerConnection(configuration=configuration)
+
+    async def _handle_verified_message(self, message_type: str, payload: dict) -> None:
+        if message_type == "session.end":
+            self._closed = True
+            return
+        if message_type == "sdp.offer":
+            await self._handle_offer(payload)
+            return
+        if message_type == "ice.candidate":
+            candidate = parse_ice_candidate(payload)
+            if self._peer_connection is None:
+                raise RuntimeError("ICE candidate arrived before the peer connection was initialized")
+            if not self._remote_description_set:
+                if len(self._pending_candidates) >= _MAX_PENDING_CANDIDATES:
+                    raise ValueError("Too many ICE candidates arrived before SDP offer")
+                self._pending_candidates.append(candidate)
+            else:
+                await self._peer_connection.addIceCandidate(candidate)
+            return
+        raise SignalingEnvelopeError("Unsupported desktop WebRTC signaling message")
+
+    async def _handle_offer(self, payload: dict) -> None:
+        if self._peer_connection is None or self._peer_connection.remoteDescription is not None:
+            raise ValueError("Only one initial SDP offer is accepted for this session")
+        if not isinstance(payload, dict) or set(payload) != {"type", "sdp"}:
+            raise ValueError("SDP offer payload has an invalid shape")
+        sdp = payload["sdp"]
+        if payload["type"] != "offer" or not isinstance(sdp, str) or not sdp or len(sdp.encode("utf-8")) > _MAX_SDP_BYTES:
+            raise ValueError("SDP offer is malformed or too large")
+        from aiortc import RTCSessionDescription
+        await self._peer_connection.setRemoteDescription(
+            RTCSessionDescription(sdp=sdp, type="offer"),
+        )
+        self._remote_description_set = True
+        for candidate in self._pending_candidates:
+            await self._peer_connection.addIceCandidate(candidate)
+        self._pending_candidates.clear()
+
+        answer = await self._peer_connection.createAnswer()
+        await self._peer_connection.setLocalDescription(answer)
+        local = self._peer_connection.localDescription
+        if local is None or not local.sdp or len(local.sdp.encode("utf-8")) > _MAX_SDP_BYTES:
+            raise ValueError("Generated SDP answer is invalid or too large")
+        await self._send_signed(
+            "sdp.answer", {"type": "answer", "sdp": local.sdp},
+        )
+
+    def _on_data_channel(self, channel) -> None:
+        if (
+            self._closed
+            or channel.label != _DATA_CHANNEL_LABEL
+            or channel.ordered is not True
+            or self._data_channel is not None
+        ):
+            asyncio.create_task(channel.close())
+            return
+        self._data_channel = channel
+
+        @channel.on("message")
+        def _discard_untrusted_application_frame(_message):
+            # Intentionally no command parsing or bridge dispatch here.
+            # Enable only after authenticated ephemeral-key + AEAD protocol.
+            return None
+
+    def _on_connection_state(self) -> None:
+        if self._peer_connection is None:
+            return
+        if self._peer_connection.connectionState in {"failed", "closed"}:
+            self._closed = True
+            asyncio.create_task(self.signaling_peer.close())
+
+    async def _send_signed(self, message_type: str, payload: dict) -> None:
+        if self._closed or not self._authorized():
+            raise PermissionError("The remote session is no longer authorized")
+        identity = self.identity_store.status()
+        if not identity.get("initialized"):
+            raise RuntimeError("Desktop signing identity is unavailable")
+        self._out_sequence += 1
+        envelope = create_signed_envelope(
+            sender_id=identity["identity_id"],
+            recipient_id=self.device_id,
+            session_id=self.session_id,
+            sequence=self._out_sequence,
+            message_type=message_type,
+            payload=payload,
+            sign=self.identity_store.sign,
+        )
+        await self.signaling_peer.send_text(
+            json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+        )
+
+    async def close(self) -> None:
+        if self._closed and self._peer_connection is None:
+            return
+        self._closed = True
+        channel = self._data_channel
+        self._data_channel = None
+        if channel is not None:
+            try:
+                await channel.close()
+            except Exception:
+                pass
+        peer = self._peer_connection
+        self._peer_connection = None
+        if peer is not None:
+            try:
+                await peer.close()
+            except Exception:
+                logger.exception("Desktop WebRTC peer close failed")
+        self._pending_candidates.clear()
+        try:
+            await self.signaling_peer.close()
+        except Exception:
+            pass
+
+
+async def run_desktop_webrtc_peer(
+    *, session_id: str, device_id: str, attach_local_peer: Callable,
+    session_store, device_registry, identity_store, environ=None,
+) -> None:
+    """Attach through the existing authenticated relay, then negotiate WebRTC."""
+    if not session_store.authorize_desktop(
+        session_id=session_id, device_id=device_id, registry=device_registry,
+    ):
+        raise PermissionError("An active device-bound remote session is required")
+    signaling_peer = await attach_local_peer(session_id, device_id)
+    if signaling_peer is None:
+        raise RuntimeError("Could not attach the local desktop signaling peer")
+    peer = DesktopWebRtcPeer(
+        session_id=session_id,
+        device_id=device_id,
+        signaling_peer=signaling_peer,
+        session_store=session_store,
+        device_registry=device_registry,
+        identity_store=identity_store,
+        environ=environ,
+    )
+    await peer.run()
