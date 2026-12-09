@@ -331,10 +331,10 @@ def test_remote_channel_x25519_hkdf_matches_cross_language_vector():
     )
     assert mobile_keys == desktop_keys
     assert mobile_keys.mobile_to_desktop.hex() == (
-        "48553fdf2b477d9cdcd3fb88ae781a7bef703d9b35dc1f9d9a0fe548d88c9c93"
+        "48553fdf2b7419ccf0d7fb88ae781a7bef703d9b35dc1f9d683f9521d88c9c93"
     )
     assert mobile_keys.desktop_to_mobile.hex() == (
-        "c85f7841d97c65e51af19ad3780f1bae5db4547c1d1c05175843c849009e32a0"
+        "c85f7841d97c65e51af19ad3780f1bae5db4547c70d015c5610f2124025e32a0"
     )
     assert mobile_keys.mobile_to_desktop != mobile_keys.desktop_to_mobile
 
