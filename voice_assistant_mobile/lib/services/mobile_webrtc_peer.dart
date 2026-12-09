@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -28,6 +27,8 @@ class MobileWebRtcPeer {
   StreamSubscription<RTCDataChannelState>? _channelStateSubscription;
   StreamSubscription<RTCDataChannelMessage>? _messageSubscription;
   final List<RTCIceCandidate> _pendingCandidates = [];
+  final List<RTCIceCandidate> _localCandidatesBeforeOffer = [];
+  bool _localDescriptionSent = false;
   bool _closed = false;
   bool _creatingOffer = false;
 
@@ -63,6 +64,14 @@ class MobileWebRtcPeer {
       _peer = peer;
       peer.onIceCandidate = (candidate) {
         if (_closed || candidate.candidate == null || candidate.candidate!.isEmpty) return;
+        if (!_localDescriptionSent) {
+          if (_localCandidatesBeforeOffer.length < 128) {
+            _localCandidatesBeforeOffer.add(candidate);
+          } else {
+            onError?.call(StateError('Local ICE candidate queue exceeded its limit'));
+          }
+          return;
+        }
         unawaited(_sendCandidate(candidate));
       };
       peer.onConnectionState = (_) => onStateChanged?.call();
@@ -86,6 +95,11 @@ class MobileWebRtcPeer {
         messageType: 'sdp.offer',
         payload: {'type': 'offer', 'sdp': offer.sdp},
       );
+      _localDescriptionSent = true;
+      for (final candidate in List<RTCIceCandidate>.from(_localCandidatesBeforeOffer)) {
+        await _sendCandidate(candidate);
+      }
+      _localCandidatesBeforeOffer.clear();
     } catch (error) {
       onError?.call(error);
       await close();
@@ -172,9 +186,8 @@ class MobileWebRtcPeer {
     // Drain inbound frames but do not expose plaintext commands. The
     // authenticated ephemeral-key/AEAD protocol must be implemented first.
     _messageSubscription = channel.messageStream.listen((_) {
-      if (!_closed) {
-        onError?.call(StateError('DataChannel application frames are disabled until AEAD is established'));
-      }
+      // Drain and discard all application frames until the authenticated
+      // ephemeral-key/AEAD protocol is established. Never parse commands here.
     });
     onStateChanged?.call();
   }
@@ -222,6 +235,7 @@ class MobileWebRtcPeer {
       }
     }
     _pendingCandidates.clear();
+    _localCandidatesBeforeOffer.clear();
     onStateChanged?.call();
   }
 }
