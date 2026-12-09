@@ -29,7 +29,8 @@ void main() {
       final first = await encoder.encode('first'.codeUnits);
       final second = await encoder.encode('second'.codeUnits);
       final receiver = RemoteChannelFrameCodec(key: key, direction: 0);
-      final tampered = List<int>.from(first)..[first.length - 1] ^= 1;
+      final tampered = List<int>.from(first);
+      tampered[first.length - 1] = tampered[first.length - 1] ^ 1;
       await expectLater(
         receiver.decode(tampered),
         throwsA(isA<RemoteChannelFrameException>()),
