@@ -357,3 +357,55 @@ def test_remote_channel_crypto_rejects_invalid_public_key_and_context():
             mobile_device_id="a" * 32,
             desktop_identity_id="d" * 32,
         )
+
+
+from mobile_api.remote_channel_frame import (
+    RemoteChannelFrameCodec,
+    RemoteChannelFrameError,
+)
+
+
+def test_remote_channel_aes_gcm_matches_dart_interoperability_vector():
+    key = bytes(range(32))
+    frame = RemoteChannelFrameCodec(key=key, direction=0).encode(b'{"type":"ping"}')
+    assert frame.hex() == (
+        "010000000000000000019d7959fc17ee4d72c44b7ca9760d17"
+        "b69e4b7bf4a32c29038eff791d8bf873"
+    )
+    decoded = RemoteChannelFrameCodec(key=key, direction=0).decode(frame)
+    assert (decoded.direction, decoded.sequence, decoded.plaintext) == (
+        0, 1, b'{"type":"ping"}',
+    )
+
+
+def test_remote_channel_aes_gcm_replay_tamper_and_direction_guards():
+    key = bytes(range(32))
+    sender = RemoteChannelFrameCodec(key=key, direction=0)
+    first, second = sender.encode(b"first"), sender.encode(b"second")
+    receiver = RemoteChannelFrameCodec(key=key, direction=0)
+    tampered = bytearray(first)
+    tampered[-1] ^= 1
+    with pytest.raises(RemoteChannelFrameError, match="authentication"):
+        receiver.decode(bytes(tampered))
+    assert receiver.decode(first).plaintext == b"first"
+    assert receiver.decode(second).plaintext == b"second"
+    with pytest.raises(RemoteChannelFrameError, match="replayed"):
+        receiver.decode(first)
+    with pytest.raises(RemoteChannelFrameError, match="direction"):
+        RemoteChannelFrameCodec(key=key, direction=1).decode(first)
+
+
+def test_remote_channel_aes_gcm_rejects_invalid_limits_and_truncation():
+    with pytest.raises(RemoteChannelFrameError, match="key"):
+        RemoteChannelFrameCodec(key=b"bad", direction=0)
+    with pytest.raises(RemoteChannelFrameError, match="direction"):
+        RemoteChannelFrameCodec(key=bytes(32), direction=2)
+    with pytest.raises(RemoteChannelFrameError, match="truncated"):
+        RemoteChannelFrameCodec(key=bytes(32), direction=0).decode(b"bad")
+    limited = RemoteChannelFrameCodec(
+        key=bytes(32), direction=0, max_plaintext_bytes=4,
+    )
+    with pytest.raises(RemoteChannelFrameError, match="non-empty"):
+        limited.encode(b"")
+    with pytest.raises(RemoteChannelFrameError, match="size limit"):
+        limited.encode(b"12345")
