@@ -301,3 +301,59 @@ def test_real_aiortc_datachannel_negotiation_stays_transport_only(tmp_path, monk
             await desktop.close()
 
     asyncio.run(scenario())
+
+
+from mobile_api.remote_channel_crypto import (
+    RemoteChannelCryptoError,
+    derive_remote_channel_keys,
+    ephemeral_key_pair_from_private_bytes,
+    generate_ephemeral_key_pair,
+)
+
+
+def test_remote_channel_x25519_hkdf_matches_cross_language_vector():
+    mobile = ephemeral_key_pair_from_private_bytes(bytes(range(1, 33)))
+    desktop = ephemeral_key_pair_from_private_bytes(bytes(range(33, 65)))
+    kwargs = {
+        "session_id": "b" * 32,
+        "mobile_device_id": "a" * 32,
+        "desktop_identity_id": "d" * 32,
+    }
+    mobile_keys = derive_remote_channel_keys(
+        local_private_key=mobile.private_key,
+        remote_public_key=desktop.public_key,
+        **kwargs,
+    )
+    desktop_keys = derive_remote_channel_keys(
+        local_private_key=desktop.private_key,
+        remote_public_key=mobile.public_key,
+        **kwargs,
+    )
+    assert mobile_keys == desktop_keys
+    assert mobile_keys.mobile_to_desktop.hex() == (
+        "48553fdf2b477d9cdcd3fb88ae781a7bef703d9b35dc1f9d9a0fe548d88c9c93"
+    )
+    assert mobile_keys.desktop_to_mobile.hex() == (
+        "c85f7841d97c65e51af19ad3780f1bae5db4547c1d1c05175843c849009e32a0"
+    )
+    assert mobile_keys.mobile_to_desktop != mobile_keys.desktop_to_mobile
+
+
+def test_remote_channel_crypto_rejects_invalid_public_key_and_context():
+    pair = generate_ephemeral_key_pair()
+    with pytest.raises(RemoteChannelCryptoError, match="public key"):
+        derive_remote_channel_keys(
+            local_private_key=pair.private_key,
+            remote_public_key=b"short",
+            session_id="b" * 32,
+            mobile_device_id="a" * 32,
+            desktop_identity_id="d" * 32,
+        )
+    with pytest.raises(RemoteChannelCryptoError, match="identifiers"):
+        derive_remote_channel_keys(
+            local_private_key=pair.private_key,
+            remote_public_key=pair.public_key,
+            session_id="not-a-session",
+            mobile_device_id="a" * 32,
+            desktop_identity_id="d" * 32,
+        )
