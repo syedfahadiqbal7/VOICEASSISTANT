@@ -39,7 +39,7 @@
 - Integrated the peer lifecycle with `WebSocketService`; peer state is exposed and peer resources are closed with remote-session cleanup.
 - The DataChannel is transport-only at this stage. Incoming application frames are deliberately drained and discarded; no commands are sent or accepted until the ephemeral-key handshake and AEAD framing are implemented.
 - Added unit tests for ICE candidate shape, type, size, and media-index validation.
-- The desktop WebRTC peer is not yet attached, so this mobile offerer cannot complete negotiation end-to-end.
+- The desktop aiortc peer and in-process relay attachment are now implemented; end-to-end negotiation still awaits CI and real device/network validation.
 
 ### Desktop WebRTC peer and local signaling attachment
 
