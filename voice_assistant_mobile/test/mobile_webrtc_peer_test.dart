@@ -31,7 +31,7 @@ void main() {
       );
       expect(
         () => MobileWebRtcPeer.parseRemoteIceCandidate({
-          'candidate': 'x' * 4097,
+          'candidate': List<String>.filled(4097, 'x').join(),
           'sdp_mid': null,
           'sdp_m_line_index': null,
         }),
