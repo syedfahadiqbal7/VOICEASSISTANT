@@ -45,11 +45,21 @@ def parse_ice_candidate(payload: Any):
         or (line_index is not None and (type(line_index) is not int or not 0 <= line_index <= 255))
     ):
         raise ValueError("ICE candidate fields are invalid")
+    if mid is None and line_index is None:
+        raise ValueError("ICE candidate must identify its media section")
     try:
         from aiortc.sdp import candidate_from_sdp
         candidate = candidate_from_sdp(candidate_text.split(":", 1)[1])
     except Exception as error:
         raise ValueError("ICE candidate syntax is invalid") from error
+    if (
+        candidate.component != 1
+        or candidate.protocol.lower() not in {"udp", "tcp"}
+        or type(candidate.port) is not int
+        or not 1 <= candidate.port <= 65535
+        or candidate.type not in {"host", "srflx", "prflx", "relay"}
+    ):
+        raise ValueError("ICE candidate attributes are not supported")
     candidate.sdpMid = mid
     candidate.sdpMLineIndex = line_index
     return candidate
@@ -106,12 +116,12 @@ class DesktopWebRtcPeer:
         )
 
     async def run(self) -> None:
-        if not self._authorized():
-            raise PermissionError("The device-bound remote session is no longer active")
-        self._peer_connection = self._create_peer_connection()
-        self._peer_connection.on("datachannel", self._on_data_channel)
-        self._peer_connection.on("connectionstatechange", self._on_connection_state)
         try:
+            if not self._authorized():
+                raise PermissionError("The device-bound remote session is no longer active")
+            self._peer_connection = self._create_peer_connection()
+            self._peer_connection.on("datachannel", self._on_data_channel)
+            self._peer_connection.on("connectionstatechange", self._on_connection_state)
             while not self._closed:
                 raw = await self.signaling_peer.receive_text()
                 if not self._authorized():
