@@ -31,6 +31,16 @@
 - Added Flutter unit tests for valid STUN/TURN parsing, expired/overlong credentials, malformed URLs, embedded credentials, mismatched device binding, and HTTPS-only endpoint enforcement.
 - This client currently prepares validated ICE configuration only. It is not yet connected to RTCPeerConnection or a DataChannel.
 
+### Mobile WebRTC peer and DataChannel transport
+
+- Added the `flutter_webrtc` dependency and a mobile RTCPeerConnection implementation using the authenticated ICE configuration and existing signed signaling client.
+- Added an on-demand mobile offerer lifecycle: creates an ordered SCTP DataChannel, creates/sets a local SDP offer, sends the signed offer, applies a verified SDP answer, and exchanges bounded ICE candidates.
+- Buffers local ICE candidates until the signed SDP offer is sent, and queues bounded remote candidates received before the answer is applied.
+- Integrated the peer lifecycle with `WebSocketService`; peer state is exposed and peer resources are closed with remote-session cleanup.
+- The DataChannel is transport-only at this stage. Incoming application frames are deliberately drained and discarded; no commands are sent or accepted until the ephemeral-key handshake and AEAD framing are implemented.
+- Added unit tests for ICE candidate shape, type, size, and media-index validation.
+- The desktop WebRTC peer is not yet attached, so this mobile offerer cannot complete negotiation end-to-end.
+
 ### Mobile signed signaling client foundation
 
 - Added `RemoteSignalingService` for the authenticated mobile signaling WebSocket at `/remote/signaling/mobile/{session_id}`.
@@ -94,3 +104,5 @@
 6. Run Windows desktop runtime tests and real mobile/desktop acceptance tests across separate NATs, including forced TURN relay.
 
 Current capability includes authenticated remote-session QR redemption, short-lived ICE configuration retrieval, Coturn deployment scaffolding, and a mobile signed signaling connection bound to the remote-session lifecycle. Cross-network mobile-to-PC command/control is NOT yet operational.
+
+- CI validation for the mobile WebRTC peer/DataChannel transport is pending on the latest branch head; do not treat this milestone as verified until Windows, Flutter analyze/tests, Android, and iOS jobs pass.
