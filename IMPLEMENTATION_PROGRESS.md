@@ -107,7 +107,7 @@
 
 ## Remaining cross-network implementation
 
-1. Validate the new desktop aiortc peer and local signaling adapter in Windows CI; fix any dependency or negotiation failures.
+1. Validate the desktop aiortc peer, failure cleanup, and strict ICE candidate parsing in the latest Windows CI; then add a real in-process aiortc DataChannel negotiation test.
 2. Implement and verify the cross-platform ephemeral-key handshake and AEAD-protected DataChannel framing, binding keys to desktop/mobile identities, session ID, and device ID.
 3. Define a strict command allowlist and route only AEAD-authenticated, role-authorized, explicitly approved actions to the existing desktop bridge. Keep all other DataChannel messages rejected.
 4. Add reconnect, ICE restart, revocation propagation, session timeout, and TURN credential refresh.
@@ -117,4 +117,6 @@
 Current capability includes authenticated remote-session QR redemption, short-lived ICE configuration retrieval, Coturn deployment scaffolding, mobile WebRTC offerer transport, and a desktop aiortc peer attached to the authenticated signaling relay. Cross-network connectivity has not been proven in a real deployment, and remote command/control is NOT operational because the DataChannel application protocol remains disabled.
 
 - CI run #811 (run ID 48242329566, head 953d4ebfa1aee1d17f24f5b1ebc24c94abb2b084) succeeded after the mobile WebRTC peer/DataChannel transport: Windows regression tests and Phase 0 smoke tests passed, Flutter Analyze and all Flutter tests passed, Android APK build passed, and unsigned iOS Simulator build passed.
-- CI validation for the desktop WebRTC peer and local signaling adapter is pending on the latest branch head; do not treat this milestone as verified until Windows dependency installation, new desktop WebRTC tests, full regression, and mobile build jobs pass.
+- CI run #821 (run ID 48246963342, head 8632c5605519c3072540963dfb4247861892ca4f) completed successfully after desktop WebRTC peer integration: Windows dependency installation, Python security/reliability regression suite, Phase 0 smoke tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator build all passed. Release publishing was skipped as expected for a non-tag event.
+- Follow-up hardening now guarantees the desktop peer closes its local signaling attachment even when session authorization or peer-connection creation fails. ICE candidate parsing now requires a media-section reference and rejects unsupported component/protocol/port/type attributes. Added regression tests for both cleanup failure paths and candidate validation.
+- CI run #823 (run ID 48257125470) was queued for the cleanup and candidate-parser changes; additional cleanup tests were committed immediately afterward, so verify the newest branch-head CI before treating these follow-up changes as validated.
