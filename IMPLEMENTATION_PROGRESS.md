@@ -29,7 +29,7 @@
 - Added IceServerConfiguration with strict response shape, URL scheme/authority/query, expiry, TURN credential format, device binding, and cache-policy validation.
 - Added authenticated HTTPS fetch support using the active session ID, ticket, and paired device ID; redirects are rejected and response size/time are bounded.
 - Added Flutter unit tests for valid STUN/TURN parsing, expired/overlong credentials, malformed URLs, embedded credentials, mismatched device binding, and HTTPS-only endpoint enforcement.
-- This client currently prepares validated ICE configuration only. It is not yet connected to RTCPeerConnection or a DataChannel.
+- The validated ICE configuration is now consumed by the mobile RTCPeerConnection offerer and the desktop WebRTC peer.
 
 ### Mobile WebRTC peer and DataChannel transport
 
@@ -40,6 +40,17 @@
 - The DataChannel is transport-only at this stage. Incoming application frames are deliberately drained and discarded; no commands are sent or accepted until the ephemeral-key handshake and AEAD framing are implemented.
 - Added unit tests for ICE candidate shape, type, size, and media-index validation.
 - The desktop WebRTC peer is not yet attached, so this mobile offerer cannot complete negotiation end-to-end.
+
+### Desktop WebRTC peer and local signaling attachment
+
+- Added an in-process desktop signaling adapter that attaches the local WebRTC worker to the existing relay without opening another localhost port or weakening the loopback-only desktop signaling boundary.
+- The adapter reuses the same relay verification path for mobile signatures, session/device binding, sequence/replay checks, rate limits, and periodic active-session revalidation.
+- Added a desktop aiortc RTCPeerConnection worker. It receives the mobile signed SDP offer, validates it, creates and sends a signed SDP answer, and accepts bounded trickled ICE candidates.
+- Desktop ICE servers are built from the same server-side STUN/TURN environment policy and use device-bound, short-lived Coturn REST credentials. TURN shared secret remains local to the desktop/server and is not sent to the mobile peer.
+- The desktop QR session UI starts the local peer only after the device-bound session becomes active, and revocation/expiry stops the peer.
+- Added pinned aiortc 1.17.2 and PyAV 18.1.1 dependencies; PyAV is pinned to a release with CPython 3.11 Windows ABI3 wheels. Added Windows CI tests for desktop ICE config, candidate validation, signed answer generation, and local signaling queue behavior.
+- The DataChannel is accepted only when its label and ordered mode match the protocol, but application frames are intentionally discarded. No remote commands are dispatched until the authenticated ephemeral-key handshake, AEAD framing, and command authorization protocol are implemented.
+- This is a desktop negotiation foundation, not a verified end-to-end mobile/desktop connection. No live TURN allocation or separate-NAT test has been performed.
 
 ### Mobile signed signaling client foundation
 
@@ -53,7 +64,7 @@
 - Exposes the validated ICE server list, signaling connection state, a verified-envelope callback for the future WebRTC peer, and a typed signaling send method.
 - Closes the signaling channel and clears transient ICE state on reconnect, manual disconnect, forgotten connection, remote-session revocation/expiry, `session.end`, and service disposal.
 - The signaling WebSocket handshake is awaited with a bounded timeout before the client reports it connected.
-- This is still signaling/session lifecycle only. It does not yet create an RTCPeerConnection or DataChannel, and no desktop peer is currently attached.
+- The mobile signaling client is connected to the mobile RTCPeerConnection lifecycle; the desktop peer is now attached through the same authenticated relay path.
 
 ## Verification
 
@@ -92,17 +103,18 @@
   - Android release APK build passed (67.1 MB).
   - Unsigned iOS Simulator build passed.
   - GitHub Release was skipped as expected for a non-tag workflow event.
-- No Coturn server has been provisioned or started. No live TLS, public firewall, relay allocation, RTCPeerConnection/DataChannel, or separate-NAT test has been performed.
+- No Coturn server has been provisioned or started. No live TLS, public firewall, relay allocation, or separate-NAT acceptance test has been performed.
 
 ## Remaining cross-network implementation
 
-1. Provision a public/self-hosted Coturn host, DNS, certificate, firewall and protected shared secret; verify real relay allocations.
-2. Add Flutter flutter_webrtc RTCPeerConnection lifecycle and DataChannel transport using the now-integrated validated ICE configuration and signed signaling callbacks.
-3. Implement a desktop WebRTC peer and bridge only explicitly authorized command messages to the existing desktop bridge. The current server signaling relay requires a local desktop-side peer; this is not yet implemented.
-4. Bind both peers to the signed ephemeral-key handshake and AEAD; bind DataChannel sessions to the existing device-bound remote-session identity.
-5. Add reconnect, ICE restart, revocation propagation, and TURN credential refresh.
+1. Validate the new desktop aiortc peer and local signaling adapter in Windows CI; fix any dependency or negotiation failures.
+2. Implement and verify the cross-platform ephemeral-key handshake and AEAD-protected DataChannel framing, binding keys to desktop/mobile identities, session ID, and device ID.
+3. Define a strict command allowlist and route only AEAD-authenticated, role-authorized, explicitly approved actions to the existing desktop bridge. Keep all other DataChannel messages rejected.
+4. Add reconnect, ICE restart, revocation propagation, session timeout, and TURN credential refresh.
+5. Provision a public/self-hosted Coturn host, DNS, certificate, firewall and protected shared secret; verify real relay allocations.
 6. Run Windows desktop runtime tests and real mobile/desktop acceptance tests across separate NATs, including forced TURN relay.
 
-Current capability includes authenticated remote-session QR redemption, short-lived ICE configuration retrieval, Coturn deployment scaffolding, and a mobile signed signaling connection bound to the remote-session lifecycle. Cross-network mobile-to-PC command/control is NOT yet operational.
+Current capability includes authenticated remote-session QR redemption, short-lived ICE configuration retrieval, Coturn deployment scaffolding, mobile WebRTC offerer transport, and a desktop aiortc peer attached to the authenticated signaling relay. Cross-network connectivity has not been proven in a real deployment, and remote command/control is NOT operational because the DataChannel application protocol remains disabled.
 
-- CI validation for the mobile WebRTC peer/DataChannel transport is pending on the latest branch head; do not treat this milestone as verified until Windows, Flutter analyze/tests, Android, and iOS jobs pass.
+- CI run #811 (run ID 48242329566, head 953d4ebfa1aee1d17f24f5b1ebc24c94abb2b084) succeeded after the mobile WebRTC peer/DataChannel transport: Windows regression tests and Phase 0 smoke tests passed, Flutter Analyze and all Flutter tests passed, Android APK build passed, and unsigned iOS Simulator build passed.
+- CI validation for the desktop WebRTC peer and local signaling adapter is pending on the latest branch head; do not treat this milestone as verified until Windows dependency installation, new desktop WebRTC tests, full regression, and mobile build jobs pass.
