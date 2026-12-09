@@ -58,10 +58,11 @@ void main() {
         ),
         throwsA(isA<RemoteChannelCryptoException>()),
       );
+      final publicKey = await pair.extractPublicKey();
       expect(
         () => RemoteChannelCrypto.derive(
           localKeyPair: pair,
-          remotePublicKey: (await pair.extractPublicKey()).bytes,
+          remotePublicKey: publicKey.bytes,
           sessionId: 'invalid',
           mobileDeviceId: 'a' * 32,
           desktopIdentityId: 'd' * 32,
