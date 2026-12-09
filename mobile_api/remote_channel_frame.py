@@ -16,7 +16,7 @@ _PROTOCOL_VERSION = 1
 _HEADER = struct.Struct("!BBQ")  # version, direction, uint64 sequence
 _NONCE_PREFIX = b"VA1\x00"
 _TAG_BYTES = 16
-_MAX_SEQUENCE = (1 << 64) - 1
+_MAX_SEQUENCE = (1 << 53) - 1  # Match the Dart/JSON safe-integer range
 _DEFAULT_MAX_PLAINTEXT = 64 * 1024
 
 
