@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+from aiortc import RTCSessionDescription
+
+from agent.remote_identity import RemoteIdentityStore
+from mobile_api.desktop_webrtc import (
+    DesktopWebRtcPeer,
+    build_aiortc_configuration,
+    parse_ice_candidate,
+)
+from mobile_api.remote_signaling import _LocalSignalingSocket
+from mobile_api.signaling import ReplayGuard, verify_desktop_signaling_envelope
+
+
+def test_desktop_ice_configuration_uses_device_bound_short_lived_turn_credentials():
+    config = build_aiortc_configuration(
+        "a" * 32,
+        environ={
+            "VOICEASSISTANT_STUN_URLS": "stun:stun.example.test:3478",
+            "VOICEASSISTANT_TURN_URLS": "turns:turn.example.test:5349?transport=tcp",
+            "VOICEASSISTANT_TURN_SHARED_SECRET": "s" * 40,
+            "VOICEASSISTANT_TURN_CREDENTIAL_TTL_SECONDS": "300",
+        },
+        now_seconds=1_800_000_000,
+    )
+    assert len(config.iceServers) == 2
+    turn = config.iceServers[1]
+    assert turn.username == f"{1_800_000_300}:" + ("a" * 32)
+    assert len(turn.credential) == 28
+    assert "s" * 40 not in turn.credential
+
+
+def test_desktop_ice_configuration_fails_closed_without_turn_secret():
+    with pytest.raises(Exception, match="shared secret"):
+        build_aiortc_configuration(
+            "a" * 32,
+            environ={
+                "VOICEASSISTANT_TURN_URLS": "turn:turn.example.test:3478",
+                "VOICEASSISTANT_TURN_SHARED_SECRET": "short",
+            },
+        )
+
+
+def test_desktop_candidate_parser_accepts_valid_and_rejects_malformed_candidates():
+    candidate = parse_ice_candidate({
+        "candidate": "candidate:1 1 udp 2122260223 192.0.2.10 50000 typ host",
+        "sdp_mid": "0",
+        "sdp_m_line_index": 0,
+    })
+    assert candidate.foundation == "1"
+    assert candidate.sdpMid == "0"
+    assert candidate.sdpMLineIndex == 0
+
+    with pytest.raises(ValueError):
+        parse_ice_candidate({
+            "candidate": "candidate:1 1 udp 1 192.0.2.10 50000 typ host",
+            "sdp_mid": None,
+            "sdp_m_line_index": -1,
+        })
+    with pytest.raises(ValueError):
+        parse_ice_candidate({
+            "candidate": "x" * 4097,
+            "sdp_mid": None,
+            "sdp_m_line_index": None,
+        })
+
+
+def test_desktop_peer_answers_only_one_bounded_offer_and_signs_the_answer(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", "4d" * 32)
+    identity = RemoteIdentityStore(tmp_path / "desktop_identity.json")
+    metadata = identity.bootstrap(confirmed=True)
+
+    class SessionStore:
+        def authorize_desktop(self, **_kwargs):
+            return True
+
+    class Registry:
+        pass
+
+    class Signaling:
+        def __init__(self):
+            self.sent = []
+        async def send_text(self, raw):
+            self.sent.append(raw)
+        async def close(self):
+            pass
+
+    class PeerConnection:
+        def __init__(self):
+            self.remoteDescription = None
+            self.localDescription = None
+            self.added = []
+        async def setRemoteDescription(self, description):
+            self.remoteDescription = description
+        async def createAnswer(self):
+            return RTCSessionDescription(sdp="v=0\\r\\n", type="answer")
+        async def setLocalDescription(self, description):
+            self.localDescription = description
+        async def addIceCandidate(self, candidate):
+            self.added.append(candidate)
+        async def close(self):
+            pass
+
+    signaling = Signaling()
+    peer = DesktopWebRtcPeer(
+        session_id="b" * 32,
+        device_id="a" * 32,
+        signaling_peer=signaling,
+        session_store=SessionStore(),
+        device_registry=Registry(),
+        identity_store=identity,
+    )
+    peer._peer_connection = PeerConnection()
+
+    asyncio.run(peer._handle_offer({
+        "type": "offer",
+        "sdp": "v=0\\r\\n",
+    }))
+    assert len(signaling.sent) == 1
+    envelope = json.loads(signaling.sent[0])
+    verified = verify_desktop_signaling_envelope(
+        envelope,
+        identity_store=identity,
+        expected_recipient_id="a" * 32,
+        expected_session_id="b" * 32,
+        replay_guard=ReplayGuard(),
+    )
+    assert verified["sender_id"] == metadata["identity_id"]
+    assert verified["message_type"] == "sdp.answer"
+    assert verified["payload"]["type"] == "answer"
+
+    with pytest.raises(ValueError, match="Only one initial"):
+        asyncio.run(peer._handle_offer({"type": "offer", "sdp": "v=0"}))
+
+
+def test_local_desktop_signaling_adapter_keeps_both_directions_bounded():
+    async def scenario():
+        socket = _LocalSignalingSocket()
+        await socket.accept()
+        await socket.desktop_send_text('{"from":"desktop"}')
+        assert await socket.receive_text() == '{"from":"desktop"}'
+        await socket.send_text('{"from":"mobile"}')
+        assert await socket.desktop_receive_text() == '{"from":"mobile"}'
+        await socket.close()
+        with pytest.raises(Exception):
+            await socket.desktop_receive_text()
+
+    asyncio.run(scenario())
