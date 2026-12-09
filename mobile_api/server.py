@@ -42,12 +42,73 @@ remote_identity_store = get_remote_identity_store()
 
 app = FastAPI(title="VoiceAssistant Mobile API", version="1.1")
 
-app.include_router(create_remote_signaling_router(
+remote_signaling_router = create_remote_signaling_router(
     session_store=remote_session_store,
     device_registry=mobile_devices,
     identity_store=remote_identity_store,
     rate_limiter=mobile_rate_limiter,
-))
+)
+app.include_router(remote_signaling_router)
+
+_desktop_webrtc_lock = threading.RLock()
+_desktop_webrtc_futures = {}
+
+
+def start_desktop_webrtc_peer(session_id: str, device_id: str) -> bool:
+    """Start the local WebRTC peer on the mobile API's own event loop."""
+    with _server_lock:
+        loop = _active_server_loop
+    if loop is None or loop.is_closed() or not loop.is_running():
+        return False
+    if not remote_session_store.authorize_desktop(
+        session_id=session_id, device_id=device_id, registry=mobile_devices,
+    ):
+        return False
+    with _desktop_webrtc_lock:
+        current = _desktop_webrtc_futures.get(session_id)
+        if current is not None and not current.done():
+            return True
+        from mobile_api.desktop_webrtc import run_desktop_webrtc_peer
+        future = asyncio.run_coroutine_threadsafe(
+            run_desktop_webrtc_peer(
+                session_id=session_id,
+                device_id=device_id,
+                attach_local_peer=remote_signaling_router.attach_local_desktop_peer,
+                session_store=remote_session_store,
+                device_registry=mobile_devices,
+                identity_store=remote_identity_store,
+            ),
+            loop,
+        )
+        _desktop_webrtc_futures[session_id] = future
+
+        def _completed(done_future):
+            with _desktop_webrtc_lock:
+                if _desktop_webrtc_futures.get(session_id) is done_future:
+                    _desktop_webrtc_futures.pop(session_id, None)
+            try:
+                done_future.result()
+            except concurrent.futures.CancelledError:
+                pass
+            except Exception:
+                logger.exception(
+                    "Desktop WebRTC peer terminated",
+                    extra={"event": "mobile.desktop_webrtc_terminated"},
+                )
+
+        import concurrent.futures
+        future.add_done_callback(_completed)
+    return True
+
+
+def stop_desktop_webrtc_peer(session_id: str) -> bool:
+    """Stop and release the local peer when its owner revokes the session."""
+    with _desktop_webrtc_lock:
+        future = _desktop_webrtc_futures.pop(session_id, None)
+    if future is None:
+        return False
+    return future.cancel()
+
 
 app.add_middleware(
     CORSMiddleware,
