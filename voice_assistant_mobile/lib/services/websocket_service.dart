@@ -283,8 +283,8 @@ class WebSocketService extends ChangeNotifier {
     }
   }
 
-  /// Starts the mobile offerer only after the UI/user flow explicitly requests it.
-  /// A desktop signaling peer must already be attached to the same session.
+  /// Starts the mobile offerer after the owner-approved signed QR session and
+  /// authenticated signaling channel are established.
   Future<void> startRemoteWebRtc() async {
     if (!isConnected || !isRemoteSignalingConnected || _remoteIceConfiguration == null) {
       throw StateError('Authenticated remote session, signaling, and ICE configuration are required');
