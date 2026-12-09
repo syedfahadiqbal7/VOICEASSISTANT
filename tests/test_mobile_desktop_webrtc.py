@@ -4,7 +4,7 @@ import asyncio
 import json
 
 import pytest
-from aiortc import RTCSessionDescription
+from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 
 from agent.remote_identity import RemoteIdentityStore
 from mobile_api.desktop_webrtc import (
@@ -216,5 +216,88 @@ def test_local_desktop_signaling_adapter_keeps_both_directions_bounded():
         await socket.close()
         with pytest.raises(Exception):
             await socket.desktop_receive_text()
+
+    asyncio.run(scenario())
+
+
+
+def test_real_aiortc_datachannel_negotiation_stays_transport_only(tmp_path, monkeypatch):
+    """Exercise a real local ICE/DTLS/SCTP exchange without enabling commands."""
+    monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", "4d" * 32)
+    identity = RemoteIdentityStore(tmp_path / "desktop_identity.json")
+    identity.bootstrap(confirmed=True)
+
+    class SessionStore:
+        def authorize_desktop(self, **_kwargs):
+            return True
+
+    class Signaling:
+        def __init__(self):
+            self.sent = []
+            self.closed = False
+
+        async def send_text(self, raw):
+            self.sent.append(raw)
+
+        async def close(self):
+            self.closed = True
+
+    async def scenario():
+        signaling = Signaling()
+        desktop = DesktopWebRtcPeer(
+            session_id="b" * 32,
+            device_id="a" * 32,
+            signaling_peer=signaling,
+            session_store=SessionStore(),
+            device_registry=object(),
+            identity_store=identity,
+        )
+        desktop_pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
+        mobile_pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
+        desktop._peer_connection = desktop_pc
+        desktop_pc.on("datachannel", desktop._on_data_channel)
+
+        mobile_channel = mobile_pc.createDataChannel(
+            "voiceassistant-control-v1", ordered=True,
+        )
+        channel_open = asyncio.Event()
+        mobile_channel.on("open", channel_open.set)
+
+        try:
+            offer = await mobile_pc.createOffer()
+            await mobile_pc.setLocalDescription(offer)
+            await desktop._handle_offer({
+                "type": "offer",
+                "sdp": mobile_pc.localDescription.sdp,
+            })
+
+            assert len(signaling.sent) == 1
+            answer_envelope = json.loads(signaling.sent[0])
+            verified = verify_desktop_signaling_envelope(
+                answer_envelope,
+                identity_store=identity,
+                expected_recipient_id="a" * 32,
+                expected_session_id="b" * 32,
+                replay_guard=ReplayGuard(),
+            )
+            assert verified["message_type"] == "sdp.answer"
+            answer = verified["payload"]
+            await mobile_pc.setRemoteDescription(
+                RTCSessionDescription(sdp=answer["sdp"], type="answer"),
+            )
+            await asyncio.wait_for(channel_open.wait(), timeout=10)
+
+            assert desktop._data_channel is not None
+            assert desktop._data_channel.label == "voiceassistant-control-v1"
+            assert desktop._data_channel.ordered is True
+
+            # A command-shaped frame is deliberately ignored by the desktop
+            # transport handler. It must not reach signaling or a command bridge.
+            mobile_channel.send('{"type":"command","name":"open_application"}')
+            await asyncio.sleep(0.1)
+            assert len(signaling.sent) == 1
+        finally:
+            await mobile_pc.close()
+            await desktop.close()
 
     asyncio.run(scenario())
