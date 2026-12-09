@@ -225,14 +225,19 @@ class WebSocketService extends ChangeNotifier {
 
       final signaling = RemoteSignalingService(
         identity: MobileIdentityService(),
-        onEnvelope: (envelope) => onRemoteSignalingEnvelope?.call(envelope),
+        onEnvelope: (envelope) {
+          onRemoteSignalingEnvelope?.call(envelope);
+          if (envelope['message_type'] == 'session.end') {
+            unawaited(_clearRemoteSessionCredentials());
+          }
+        },
         onError: (error) {
           if (generation != _connectionGeneration) return;
           lastError = 'Remote signaling failed: $error';
           notifyListeners();
         },
         onDisconnected: () {
-          if (generation != _connectionGeneration) return;
+          if (generation != _connectionGeneration || _lastRemoteSessionId.isEmpty) return;
           lastError = 'Remote signaling disconnected. Reconnect the remote session.';
           notifyListeners();
         },
@@ -811,6 +816,7 @@ class WebSocketService extends ChangeNotifier {
   }
 
   void _connectInternal() {
+    unawaited(_closeRemoteTransport());
     final generation = ++_connectionGeneration;
     _connectTimeout?.cancel();
     _connectTimeout = null;
@@ -1281,7 +1287,6 @@ class WebSocketService extends ChangeNotifier {
     _connectTimeout?.cancel();
     _approvalTimeout?.cancel();
     _sub?.cancel();
-    unawaited(_closeRemoteTransport());
     _channel?.sink.close();
     _reconnectTimer = null;
     _connectTimeout = null;
