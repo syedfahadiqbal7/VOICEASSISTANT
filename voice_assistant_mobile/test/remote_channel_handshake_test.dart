@@ -63,7 +63,7 @@ void main() {
       final identity = MobileIdentityService(storage: _MemoryIdentityStorage());
       await identity.loadOrCreateForPairing();
       final desktopIdentity = await Ed25519().newKeyPair();
-      final desktopPublic = await desktopIdentity.extractPublicKey() as SimplePublicKey;
+      final desktopPublic = await desktopIdentity.extractPublicKey();
       final desktopEphemeral = await X25519().newKeyPair();
       final now = DateTime.now().toUtc().millisecondsSinceEpoch;
       final handshake = MobileRemoteChannelHandshake(
@@ -118,7 +118,7 @@ void main() {
       final identity = MobileIdentityService(storage: _MemoryIdentityStorage());
       await identity.loadOrCreateForPairing();
       final desktopIdentity = await Ed25519().newKeyPair();
-      final desktopPublic = await desktopIdentity.extractPublicKey() as SimplePublicKey;
+      final desktopPublic = await desktopIdentity.extractPublicKey();
       final handshake = MobileRemoteChannelHandshake(
         identity: identity,
         sessionId: 'b' * 32,
