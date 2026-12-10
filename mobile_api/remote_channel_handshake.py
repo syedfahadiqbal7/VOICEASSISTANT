@@ -57,7 +57,7 @@ def _b64decode(value, *, expected_length: int) -> bytes:
 def _validate_context(message: dict, *, session_id: str, device_id: str,
                       desktop_identity_id: str) -> None:
     if (
-        message.get("protocol_version") != _PROTOCOL_VERSION
+        type(message.get("protocol_version")) is not int or message.get("protocol_version") != _PROTOCOL_VERSION
         or message.get("session_id") != session_id
         or message.get("mobile_device_id") != device_id
         or message.get("desktop_identity_id") != desktop_identity_id
