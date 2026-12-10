@@ -331,9 +331,21 @@ class MobileWebRtcPeer {
           throw const FormatException('Encrypted server_finish confirmation is invalid');
         }
         if (!await _authorized()) {
-          throw StateError('Remote session was revoked before channel establishment');
+          throw StateError('Remote session was revoked before client acknowledgement');
+        }
+        final acknowledgement = await _outboundFrameCodec!.encode(
+          utf8.encode(jsonEncode({
+            'type': 'client_ack',
+            'handshake_id': _handshakeId,
+          })),
+        );
+        if (!await _authorized()) {
+          throw StateError('Remote session was revoked before client acknowledgement');
         }
         _channelProtocolState = 'established';
+        await channel.send(RTCDataChannelMessage.fromBinary(
+          Uint8List.fromList(acknowledgement),
+        ));
         onStateChanged?.call();
         return;
       }
