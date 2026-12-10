@@ -243,7 +243,6 @@ class DesktopWebRtcPeer:
                     raise RemoteChannelHandshakeError("Client hello is not valid JSON") from error
                 if not self._authorized():
                     raise PermissionError("The remote session was revoked during handshake")
-                identity = self.identity_store.status()
                 self._channel_handshake = DesktopRemoteChannelHandshake(
                     session_id=self.session_id,
                     device_id=self.device_id,
@@ -308,6 +307,13 @@ class DesktopWebRtcPeer:
             raise RemoteChannelFrameError("Remote-channel protocol state is invalid")
         except (PermissionError, RemoteChannelHandshakeError, RemoteChannelFrameError, ValueError) as error:
             logger.warning("Remote DataChannel protocol rejected input: %s", error)
+            if channel is self._data_channel:
+                channel.close()
+            self._channel_protocol_state = "failed"
+            self._closed = True
+            asyncio.create_task(self.signaling_peer.close())
+        except Exception:
+            logger.exception("Unexpected remote DataChannel protocol failure")
             if channel is self._data_channel:
                 channel.close()
             self._channel_protocol_state = "failed"
