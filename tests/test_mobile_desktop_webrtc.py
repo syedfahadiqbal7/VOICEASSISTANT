@@ -454,6 +454,10 @@ def test_real_aiortc_datachannel_completes_signed_aead_finish_before_establishme
             }
 
     class Signaling:
+        def __init__(self):
+            self.sent = []
+        async def send_text(self, raw):
+            self.sent.append(raw)
         async def close(self):
             return None
 
@@ -505,11 +509,7 @@ def test_real_aiortc_datachannel_completes_signed_aead_finish_before_establishme
                 "type": "offer",
                 "sdp": mobile_pc.localDescription.sdp,
             })
-            answer = json.loads(desktop.signaling_peer.sent[0]) if hasattr(desktop.signaling_peer, "sent") else None
-            # The test's local signaling adapter is intentionally inert; the
-            # signed SDP answer is retained by the desktop peer's send path.
-            if answer is None:
-                raise AssertionError("Test signaling adapter must capture the signed SDP answer")
+            answer = json.loads(desktop.signaling_peer.sent[0])
             verified = verify_desktop_signaling_envelope(
                 answer,
                 identity_store=identity,
@@ -530,7 +530,6 @@ def test_real_aiortc_datachannel_completes_signed_aead_finish_before_establishme
             desktop_public = base64.urlsafe_b64decode(
                 desktop_metadata["public_key"] + "=" * (-len(desktop_metadata["public_key"]) % 4),
             )
-            Ed25519PrivateKey  # Keep the cryptography dependency explicit in this regression.
             from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
             Ed25519PublicKey.from_public_bytes(desktop_public).verify(
                 base64.urlsafe_b64decode(
