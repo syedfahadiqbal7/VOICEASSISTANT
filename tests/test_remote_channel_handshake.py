@@ -181,3 +181,31 @@ def test_desktop_handshake_rejects_unpaired_and_expired_mobile_identity(tmp_path
             ))),
             now_ms=message["issued_at_ms"] + 120_001,
         ).accept_client_hello(message)
+
+def test_default_replay_guard_is_shared_across_desktop_peer_instances(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", "4d" * 32)
+    desktop = RemoteIdentityStore(tmp_path / "desktop.json")
+    desktop.bootstrap(confirmed=True)
+    mobile = Ed25519PrivateKey.generate()
+    mobile_public = mobile.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    message, _ = _client_hello(mobile)
+    message["desktop_identity_id"] = desktop.status()["identity_id"]
+    unsigned = {key: value for key, value in message.items() if key != "signature"}
+    message["signature"] = _b64(mobile.sign(_CLIENT_DOMAIN + canonical_json(unsigned)))
+
+    def create_peer():
+        return DesktopRemoteChannelHandshake(
+            session_id="b" * 32,
+            device_id="a" * 32,
+            identity_store=desktop,
+            device_registry=_Registry(_b64(mobile_public)),
+            now_ms=message["issued_at_ms"],
+        )
+
+    create_peer().accept_client_hello(message)
+    with pytest.raises(RemoteChannelHandshakeError, match="replay"):
+        create_peer().accept_client_hello(message)
+
