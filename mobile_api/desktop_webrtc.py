@@ -114,6 +114,7 @@ class DesktopWebRtcPeer:
         self._remote_description_set = False
         self._channel_protocol_state = "awaiting_client_hello"
         self._channel_handshake = None
+        self._channel_handshake_id = None
         self._inbound_frame_codec = None
         self._outbound_frame_codec = None
 
@@ -250,6 +251,7 @@ class DesktopWebRtcPeer:
                     device_registry=self.device_registry,
                 )
                 result = self._channel_handshake.accept_client_hello(hello)
+                self._channel_handshake_id = result.handshake_id
                 if not self._authorized():
                     raise PermissionError("The remote session was revoked during handshake")
                 self._inbound_frame_codec = RemoteChannelFrameCodec(
@@ -278,7 +280,7 @@ class DesktopWebRtcPeer:
                     not isinstance(finish, dict)
                     or set(finish) != {"type", "handshake_id"}
                     or finish.get("type") != "client_finish"
-                    or finish.get("handshake_id") != self._channel_handshake.handshake_id
+                    or finish.get("handshake_id") != self._channel_handshake_id
                 ):
                     raise RemoteChannelFrameError("Encrypted client_finish confirmation is invalid")
                 if not self._authorized():
