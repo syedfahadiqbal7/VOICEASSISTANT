@@ -310,8 +310,8 @@ class MobileWebRtcPeer {
         if (!await _authorized()) {
           throw StateError('Remote session was revoked before client_finish');
         }
-        await channel.send(RTCDataChannelMessage.fromBinary(Uint8List.fromList(finish)));
         _channelProtocolState = 'awaiting_server_finish';
+        await channel.send(RTCDataChannelMessage.fromBinary(Uint8List.fromList(finish)));
         return;
       }
 
