@@ -13,6 +13,11 @@ import time
 from typing import Any, Callable
 
 from mobile_api.ice_config import build_ice_server_config
+from mobile_api.remote_channel_frame import RemoteChannelFrameCodec, RemoteChannelFrameError
+from mobile_api.remote_channel_handshake import (
+    DesktopRemoteChannelHandshake,
+    RemoteChannelHandshakeError,
+)
 from mobile_api.signaling import (
     MAX_ENVELOPE_BYTES,
     ReplayGuard,
@@ -107,6 +112,10 @@ class DesktopWebRtcPeer:
         self._pending_candidates = []
         self._closed = False
         self._remote_description_set = False
+        self._channel_protocol_state = "awaiting_client_hello"
+        self._channel_handshake = None
+        self._inbound_frame_codec = None
+        self._outbound_frame_codec = None
 
     def _authorized(self) -> bool:
         return self.session_store.authorize_desktop(
@@ -216,10 +225,94 @@ class DesktopWebRtcPeer:
         self._data_channel = channel
 
         @channel.on("message")
-        def _discard_untrusted_application_frame(_message):
-            # Intentionally no command parsing or bridge dispatch here.
-            # Enable only after authenticated ephemeral-key + AEAD protocol.
-            return None
+        def _handle_authenticated_channel_message(message):
+            # aiortc invokes event handlers on the peer's event loop. Keep all
+            # protocol transitions serialized by this task and fail closed.
+            asyncio.create_task(self._handle_channel_message(channel, message))
+
+    async def _handle_channel_message(self, channel, message) -> None:
+        try:
+            if self._closed or channel is not self._data_channel or not self._authorized():
+                raise PermissionError("The remote session is no longer authorized")
+            if self._channel_protocol_state == "awaiting_client_hello":
+                if not isinstance(message, str) or len(message.encode("utf-8")) > 4096:
+                    raise RemoteChannelHandshakeError("Expected a bounded client_hello text message")
+                try:
+                    hello = json.loads(message)
+                except (TypeError, ValueError) as error:
+                    raise RemoteChannelHandshakeError("Client hello is not valid JSON") from error
+                if not self._authorized():
+                    raise PermissionError("The remote session was revoked during handshake")
+                identity = self.identity_store.status()
+                self._channel_handshake = DesktopRemoteChannelHandshake(
+                    session_id=self.session_id,
+                    device_id=self.device_id,
+                    identity_store=self.identity_store,
+                    device_registry=self.device_registry,
+                )
+                result = self._channel_handshake.accept_client_hello(hello)
+                if not self._authorized():
+                    raise PermissionError("The remote session was revoked during handshake")
+                self._inbound_frame_codec = RemoteChannelFrameCodec(
+                    key=result.mobile_to_desktop_key, direction=0,
+                )
+                self._outbound_frame_codec = RemoteChannelFrameCodec(
+                    key=result.desktop_to_mobile_key, direction=1,
+                )
+                channel.send(json.dumps(
+                    result.response, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                ))
+                self._channel_protocol_state = "awaiting_client_finish"
+                return
+
+            if self._channel_protocol_state == "awaiting_client_finish":
+                if not isinstance(message, bytes) or self._inbound_frame_codec is None:
+                    raise RemoteChannelFrameError("Expected an encrypted client_finish frame")
+                if not self._authorized():
+                    raise PermissionError("The remote session was revoked before client_finish")
+                decoded = self._inbound_frame_codec.decode(message)
+                try:
+                    finish = json.loads(decoded.plaintext.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError) as error:
+                    raise RemoteChannelFrameError("Encrypted client_finish payload is malformed") from error
+                if (
+                    not isinstance(finish, dict)
+                    or set(finish) != {"type", "handshake_id"}
+                    or finish.get("type") != "client_finish"
+                    or finish.get("handshake_id") != self._channel_handshake.handshake_id
+                ):
+                    raise RemoteChannelFrameError("Encrypted client_finish confirmation is invalid")
+                if not self._authorized():
+                    raise PermissionError("The remote session was revoked before server_finish")
+                response = self._outbound_frame_codec.encode(json.dumps(
+                    {"type": "server_finish", "handshake_id": self._channel_handshake.handshake_id},
+                    sort_keys=True, separators=(",", ":"),
+                ).encode("utf-8"))
+                channel.send(response)
+                self._channel_protocol_state = "established"
+                return
+
+            if self._channel_protocol_state == "established":
+                if not isinstance(message, bytes) or self._inbound_frame_codec is None:
+                    raise RemoteChannelFrameError("Only authenticated AEAD frames are accepted")
+                if not self._authorized():
+                    raise PermissionError("The remote session was revoked before frame processing")
+                decoded = self._inbound_frame_codec.decode(message)
+                # Secure transport is established, but application commands
+                # remain disabled until command authorization and human approval.
+                logger.info(
+                    "Authenticated remote-channel application frame discarded",
+                    extra={"session_id": self.session_id, "sequence": decoded.sequence},
+                )
+                return
+            raise RemoteChannelFrameError("Remote-channel protocol state is invalid")
+        except (PermissionError, RemoteChannelHandshakeError, RemoteChannelFrameError, ValueError) as error:
+            logger.warning("Remote DataChannel protocol rejected input: %s", error)
+            if channel is self._data_channel:
+                channel.close()
+            self._channel_protocol_state = "failed"
+            self._closed = True
+            asyncio.create_task(self.signaling_peer.close())
 
     def _on_connection_state(self) -> None:
         if self._peer_connection is None:
@@ -267,6 +360,10 @@ class DesktopWebRtcPeer:
             except Exception:
                 logger.exception("Desktop WebRTC peer close failed")
         self._pending_candidates.clear()
+        self._channel_protocol_state = "closed"
+        self._channel_handshake = None
+        self._inbound_frame_codec = None
+        self._outbound_frame_codec = None
         try:
             await self.signaling_peer.close()
         except Exception:
