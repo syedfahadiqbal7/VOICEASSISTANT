@@ -409,3 +409,169 @@ def test_remote_channel_aes_gcm_rejects_invalid_limits_and_truncation():
         limited.encode(b"")
     with pytest.raises(RemoteChannelFrameError, match="size limit"):
         limited.encode(b"12345")
+
+
+def test_real_aiortc_datachannel_completes_signed_aead_finish_before_establishment(tmp_path, monkeypatch):
+    """Exercise client_hello, server_hello and encrypted finish over real SCTP."""
+    import base64
+    import secrets
+    import time
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from mobile_api.remote_channel_crypto import generate_ephemeral_key_pair, derive_remote_channel_keys
+    from mobile_api.remote_channel_frame import RemoteChannelFrameCodec
+    from mobile_api.signaling import canonical_json
+
+    monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", "4d" * 32)
+    identity = RemoteIdentityStore(tmp_path / "desktop_identity.json")
+    identity.bootstrap(confirmed=True)
+    desktop_metadata = identity.status()
+    mobile_signing_key = Ed25519PrivateKey.generate()
+    mobile_public = mobile_signing_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    mobile_ephemeral = generate_ephemeral_key_pair()
+    session_id = "b" * 32
+    device_id = "a" * 32
+    handshake_id = secrets.token_hex(16)
+    issued_at_ms = int(time.time() * 1000)
+
+    class SessionStore:
+        active = True
+        def authorize_desktop(self, **_kwargs):
+            return self.active
+
+    class Registry:
+        def get_device_identity(self, requested_device_id):
+            if requested_device_id != device_id:
+                return None
+            return {
+                "device_id": device_id,
+                "public_key": base64.urlsafe_b64encode(mobile_public).decode("ascii").rstrip("="),
+            }
+
+    class Signaling:
+        async def close(self):
+            return None
+
+    unsigned = {
+        "protocol_version": 1,
+        "message_type": "client_hello",
+        "session_id": session_id,
+        "mobile_device_id": device_id,
+        "desktop_identity_id": desktop_metadata["identity_id"],
+        "handshake_id": handshake_id,
+        "issued_at_ms": issued_at_ms,
+        "mobile_ephemeral_public_key": base64.urlsafe_b64encode(
+            mobile_ephemeral.public_key,
+        ).decode("ascii").rstrip("="),
+    }
+    client_hello = {
+        **unsigned,
+        "signature": base64.urlsafe_b64encode(mobile_signing_key.sign(
+            b"VOICEASSISTANT-REMOTE-CHANNEL-CLIENT-HELLO-v1\\x00" + canonical_json(unsigned),
+        )).decode("ascii").rstrip("="),
+    }
+
+    async def scenario():
+        session_store = SessionStore()
+        desktop = DesktopWebRtcPeer(
+            session_id=session_id,
+            device_id=device_id,
+            signaling_peer=Signaling(),
+            session_store=session_store,
+            device_registry=Registry(),
+            identity_store=identity,
+        )
+        desktop_pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
+        mobile_pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
+        desktop._peer_connection = desktop_pc
+        desktop_pc.on("datachannel", desktop._on_data_channel)
+        mobile_channel = mobile_pc.createDataChannel(
+            "voiceassistant-control-v1", ordered=True,
+        )
+        channel_open = asyncio.Event()
+        messages = asyncio.Queue()
+        mobile_channel.on("open", channel_open.set)
+        mobile_channel.on("message", messages.put_nowait)
+
+        try:
+            offer = await mobile_pc.createOffer()
+            await mobile_pc.setLocalDescription(offer)
+            await desktop._handle_offer({
+                "type": "offer",
+                "sdp": mobile_pc.localDescription.sdp,
+            })
+            answer = json.loads(desktop.signaling_peer.sent[0]) if hasattr(desktop.signaling_peer, "sent") else None
+            # The test's local signaling adapter is intentionally inert; the
+            # signed SDP answer is retained by the desktop peer's send path.
+            if answer is None:
+                raise AssertionError("Test signaling adapter must capture the signed SDP answer")
+            verified = verify_desktop_signaling_envelope(
+                answer,
+                identity_store=identity,
+                expected_recipient_id=device_id,
+                expected_session_id=session_id,
+                replay_guard=ReplayGuard(),
+            )
+            await mobile_pc.setRemoteDescription(RTCSessionDescription(
+                sdp=verified["payload"]["sdp"], type="answer",
+            ))
+            await asyncio.wait_for(channel_open.wait(), timeout=10)
+            mobile_channel.send(json.dumps(client_hello, sort_keys=True, separators=(",", ":")))
+
+            server_hello_raw = await asyncio.wait_for(messages.get(), timeout=10)
+            assert isinstance(server_hello_raw, str)
+            server_hello = json.loads(server_hello_raw)
+            server_unsigned = {key: value for key, value in server_hello.items() if key != "signature"}
+            desktop_public = base64.urlsafe_b64decode(
+                desktop_metadata["public_key"] + "=" * (-len(desktop_metadata["public_key"]) % 4),
+            )
+            Ed25519PrivateKey  # Keep the cryptography dependency explicit in this regression.
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+            Ed25519PublicKey.from_public_bytes(desktop_public).verify(
+                base64.urlsafe_b64decode(
+                    server_hello["signature"] + "=" * (-len(server_hello["signature"]) % 4),
+                ),
+                b"VOICEASSISTANT-REMOTE-CHANNEL-SERVER-HELLO-v1\\x00" + canonical_json(server_unsigned),
+            )
+            keys = derive_remote_channel_keys(
+                local_private_key=mobile_ephemeral.private_key,
+                remote_public_key=base64.urlsafe_b64decode(
+                    server_hello["desktop_ephemeral_public_key"] + "=" * (
+                        -len(server_hello["desktop_ephemeral_public_key"]) % 4
+                    ),
+                ),
+                session_id=session_id,
+                mobile_device_id=device_id,
+                desktop_identity_id=desktop_metadata["identity_id"],
+            )
+            mobile_outbound = RemoteChannelFrameCodec(key=keys.mobile_to_desktop, direction=0)
+            mobile_inbound = RemoteChannelFrameCodec(key=keys.desktop_to_mobile, direction=1)
+            mobile_channel.send(mobile_outbound.encode(json.dumps({
+                "type": "client_finish",
+                "handshake_id": handshake_id,
+            }, sort_keys=True, separators=(",", ":")).encode("utf-8")))
+
+            server_finish_frame = await asyncio.wait_for(messages.get(), timeout=10)
+            assert isinstance(server_finish_frame, bytes)
+            finish = mobile_inbound.decode(server_finish_frame)
+            assert json.loads(finish.plaintext) == {
+                "type": "server_finish",
+                "handshake_id": handshake_id,
+            }
+            assert desktop._channel_protocol_state == "established"
+
+            # Authorization is rechecked for every authenticated application frame.
+            session_store.active = False
+            mobile_channel.send(mobile_outbound.encode(b'{"type":"command","name":"blocked"}'))
+            await asyncio.sleep(0.1)
+            assert desktop._channel_protocol_state == "failed"
+        finally:
+            await mobile_pc.close()
+            await desktop.close()
+
+    asyncio.run(scenario())
