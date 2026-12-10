@@ -258,10 +258,10 @@ class DesktopWebRtcPeer:
                 self._outbound_frame_codec = RemoteChannelFrameCodec(
                     key=result.desktop_to_mobile_key, direction=1,
                 )
+                self._channel_protocol_state = "awaiting_client_finish"
                 channel.send(json.dumps(
                     result.response, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                 ))
-                self._channel_protocol_state = "awaiting_client_finish"
                 return
 
             if self._channel_protocol_state == "awaiting_client_finish":
