@@ -476,7 +476,7 @@ def test_real_aiortc_datachannel_completes_signed_aead_finish_before_establishme
     client_hello = {
         **unsigned,
         "signature": base64.urlsafe_b64encode(mobile_signing_key.sign(
-            b"VOICEASSISTANT-REMOTE-CHANNEL-CLIENT-HELLO-v1\\x00" + canonical_json(unsigned),
+            b"VOICEASSISTANT-REMOTE-CHANNEL-CLIENT-HELLO-v1\x00" + canonical_json(unsigned),
         )).decode("ascii").rstrip("="),
     }
 
@@ -535,7 +535,7 @@ def test_real_aiortc_datachannel_completes_signed_aead_finish_before_establishme
                 base64.urlsafe_b64decode(
                     server_hello["signature"] + "=" * (-len(server_hello["signature"]) % 4),
                 ),
-                b"VOICEASSISTANT-REMOTE-CHANNEL-SERVER-HELLO-v1\\x00" + canonical_json(server_unsigned),
+                b"VOICEASSISTANT-REMOTE-CHANNEL-SERVER-HELLO-v1\x00" + canonical_json(server_unsigned),
             )
             keys = derive_remote_channel_keys(
                 local_private_key=mobile_ephemeral.private_key,
