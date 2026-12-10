@@ -1,24 +1,41 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import 'mobile_identity_service.dart';
+import 'remote_channel_frame.dart';
+import 'remote_channel_handshake.dart';
 import 'remote_signaling_service.dart';
 
 /// Mobile-side WebRTC transport for the authenticated remote-session flow.
 ///
-/// The DataChannel is deliberately transport-only: application data is not
-/// surfaced or sent until the separate ephemeral-key/AEAD handshake is added.
+/// The DataChannel performs a signed ephemeral handshake and encrypted finish
+/// exchange. Application commands remain disabled pending authorization.
 class MobileWebRtcPeer {
   MobileWebRtcPeer({
     required this.iceServers,
     required this.signaling,
+    required this.identity,
+    required this.sessionId,
+    required this.mobileDeviceId,
+    required this.desktopIdentityId,
+    required this.desktopPublicKey,
+    required this.isSessionAuthorized,
     this.onStateChanged,
     this.onError,
   });
 
   final List<Map<String, dynamic>> iceServers;
   final RemoteSignalingService signaling;
+  final MobileIdentityService identity;
+  final String sessionId;
+  final String mobileDeviceId;
+  final String desktopIdentityId;
+  final String desktopPublicKey;
+  final Future<bool> Function() isSessionAuthorized;
   final VoidCallback? onStateChanged;
   final void Function(Object error)? onError;
 
@@ -32,6 +49,12 @@ class MobileWebRtcPeer {
   bool _localDescriptionSent = false;
   bool _closed = false;
   bool _creatingOffer = false;
+  String _channelProtocolState = 'awaiting_server_hello';
+  MobileRemoteChannelHandshake? _channelHandshake;
+  RemoteChannelFrameCodec? _outboundFrameCodec;
+  RemoteChannelFrameCodec? _inboundFrameCodec;
+  Future<void> _channelMessageQueue = Future<void>.value();
+  String? _handshakeId;
 
   bool get isConnected =>
       !_closed && _peer?.connectionState == RTCPeerConnectionState.RTCPeerConnectionStateConnected;
@@ -187,16 +210,152 @@ class MobileWebRtcPeer {
       return;
     }
     _dataChannel = channel;
+    _channelProtocolState = 'awaiting_server_hello';
     _channelStateSubscription = channel.stateChangeStream.listen((_) {
       onStateChanged?.call();
+      if (channel.state == RTCDataChannelState.RTCDataChannelOpen) {
+        unawaited(_beginChannelHandshake());
+      }
     });
-    // Drain inbound frames but do not expose plaintext commands. The
-    // authenticated ephemeral-key/AEAD protocol must be implemented first.
-    _messageSubscription = channel.messageStream.listen((_) {
-      // Drain and discard all application frames until the authenticated
-      // ephemeral-key/AEAD protocol is established. Never parse commands here.
+    _messageSubscription = channel.messageStream.listen((message) {
+      final operation = _channelMessageQueue.then((_) => _handleChannelMessage(message));
+      _channelMessageQueue = operation.catchError((Object _) {});
+      unawaited(operation);
     });
+    if (channel.state == RTCDataChannelState.RTCDataChannelOpen) {
+      unawaited(_beginChannelHandshake());
+    }
     onStateChanged?.call();
+  }
+
+  Future<bool> _authorized() async {
+    if (_closed || !signaling.isConnected) return false;
+    try {
+      return await isSessionAuthorized();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _beginChannelHandshake() async {
+    if (_closed || _channelHandshake != null ||
+        _channelProtocolState != 'awaiting_server_hello') return;
+    try {
+      if (!await _authorized()) {
+        throw StateError('Remote session is no longer authorized');
+      }
+      final handshake = MobileRemoteChannelHandshake(
+        identity: identity,
+        sessionId: sessionId,
+        mobileDeviceId: mobileDeviceId,
+        desktopIdentityId: desktopIdentityId,
+        desktopPublicKey: desktopPublicKey,
+      );
+      _channelHandshake = handshake;
+      final hello = await handshake.createClientHello();
+      if (!await _authorized()) {
+        throw StateError('Remote session was revoked before client_hello');
+      }
+      final channel = _dataChannel;
+      if (channel == null || channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+        throw StateError('DataChannel closed before handshake');
+      }
+      _handshakeId = hello['handshake_id'] as String;
+      channel.send(RTCDataChannelMessage(jsonEncode(hello)));
+    } catch (error) {
+      onError?.call(error);
+      await close();
+    }
+  }
+
+  Future<void> _handleChannelMessage(RTCDataChannelMessage message) async {
+    try {
+      if (!await _authorized()) {
+        throw StateError('Remote session was revoked before DataChannel frame processing');
+      }
+      final channel = _dataChannel;
+      if (channel == null || channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+        throw StateError('DataChannel is not open');
+      }
+      if (_channelProtocolState == 'awaiting_server_hello') {
+        if (message.isBinary || message.text.length > 4096) {
+          throw const FormatException('Expected a bounded server_hello text message');
+        }
+        final decoded = jsonDecode(message.text);
+        if (decoded is! Map<String, dynamic>) {
+          throw const FormatException('Server hello must be a JSON object');
+        }
+        final handshake = _channelHandshake;
+        if (handshake == null) {
+          throw StateError('Client handshake has not been initialized');
+        }
+        final keys = await handshake.acceptServerHello(decoded);
+        if (!await _authorized()) {
+          throw StateError('Remote session was revoked during server_hello verification');
+        }
+        _outboundFrameCodec = RemoteChannelFrameCodec(
+          key: keys.mobileToDesktop,
+          direction: 0,
+        );
+        _inboundFrameCodec = RemoteChannelFrameCodec(
+          key: keys.desktopToMobile,
+          direction: 1,
+        );
+        final finish = await _outboundFrameCodec!.encode(
+          utf8.encode(jsonEncode({
+            'type': 'client_finish',
+            'handshake_id': _handshakeId,
+          })),
+        );
+        if (!await _authorized()) {
+          throw StateError('Remote session was revoked before client_finish');
+        }
+        channel.send(RTCDataChannelMessage.fromBinary(Uint8List.fromList(finish)));
+        _channelProtocolState = 'awaiting_server_finish';
+        return;
+      }
+
+      if (_channelProtocolState == 'awaiting_server_finish') {
+        if (!message.isBinary || _inboundFrameCodec == null) {
+          throw const FormatException('Expected an encrypted server_finish frame');
+        }
+        if (!await _authorized()) {
+          throw StateError('Remote session was revoked before server_finish verification');
+        }
+        final decoded = await _inboundFrameCodec!.decode(message.binary);
+        final finish = jsonDecode(utf8.decode(decoded.plaintext));
+        if (finish is! Map<String, dynamic> ||
+            finish.length != 2 ||
+            finish['type'] != 'server_finish' ||
+            finish['handshake_id'] != _handshakeId) {
+          throw const FormatException('Encrypted server_finish confirmation is invalid');
+        }
+        if (!await _authorized()) {
+          throw StateError('Remote session was revoked before channel establishment');
+        }
+        _channelProtocolState = 'established';
+        onStateChanged?.call();
+        return;
+      }
+
+      if (_channelProtocolState == 'established') {
+        if (!message.isBinary || _inboundFrameCodec == null) {
+          throw const FormatException('Only authenticated AEAD frames are accepted');
+        }
+        if (!await _authorized()) {
+          throw StateError('Remote session was revoked before authenticated frame processing');
+        }
+        final decoded = await _inboundFrameCodec!.decode(message.binary);
+        // Authenticated application traffic is still discarded until the
+        // independent command allowlist, RBAC and human-approval gate exists.
+        debugPrint('Discarded authenticated remote frame sequence ${decoded.sequence}');
+        return;
+      }
+      throw StateError('Remote-channel protocol state is invalid');
+    } catch (error) {
+      onError?.call(error);
+      await close();
+    }
   }
 
   @visibleForTesting
@@ -243,6 +402,11 @@ class MobileWebRtcPeer {
     }
     _pendingCandidates.clear();
     _localCandidatesBeforeOffer.clear();
+    _channelProtocolState = 'closed';
+    _channelHandshake = null;
+    _outboundFrameCodec = null;
+    _inboundFrameCodec = null;
+    _handshakeId = null;
     onStateChanged?.call();
   }
 }
