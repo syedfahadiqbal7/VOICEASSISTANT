@@ -34,7 +34,7 @@ Future<Map<String, dynamic>> _serverHello({
   required KeyPair desktopEphemeral,
   required KeyPair desktopIdentity,
 }) async {
-  final ephemeralPublic = await desktopEphemeral.extractPublicKey();
+  final ephemeralPublic = await desktopEphemeral.extractPublicKey() as SimplePublicKey;
   final unsigned = <String, dynamic>{
     'protocol_version': 1,
     'message_type': 'server_hello',
@@ -63,7 +63,7 @@ void main() {
       final identity = MobileIdentityService(storage: _MemoryIdentityStorage());
       await identity.loadOrCreateForPairing();
       final desktopIdentity = await Ed25519().newKeyPair();
-      final desktopPublic = await desktopIdentity.extractPublicKey();
+      final desktopPublic = await desktopIdentity.extractPublicKey() as SimplePublicKey;
       final desktopEphemeral = await X25519().newKeyPair();
       final now = DateTime.now().toUtc().millisecondsSinceEpoch;
       final handshake = MobileRemoteChannelHandshake(
