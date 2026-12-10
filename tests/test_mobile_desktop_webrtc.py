@@ -562,6 +562,15 @@ def test_real_aiortc_datachannel_completes_signed_aead_finish_before_establishme
                 "type": "server_finish",
                 "handshake_id": handshake_id,
             }
+            assert desktop._channel_protocol_state == "awaiting_client_ack"
+            mobile_channel.send(mobile_outbound.encode(json.dumps({
+                "type": "client_ack",
+                "handshake_id": handshake_id,
+            }, sort_keys=True, separators=(",", ":")).encode("utf-8")))
+            for _ in range(20):
+                if desktop._channel_protocol_state == "established":
+                    break
+                await asyncio.sleep(0.01)
             assert desktop._channel_protocol_state == "established"
 
             # Authorization is rechecked for every authenticated application frame.
