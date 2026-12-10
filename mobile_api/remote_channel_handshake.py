@@ -75,7 +75,7 @@ def _validate_time(value, now_ms: int) -> None:
 
 
 class HandshakeReplayGuard:
-    """Bounded process-wide replay cache; entries expire with handshake TTL."""
+    """Bounded, thread-safe replay cache; entries expire with handshake TTL."""
 
     def __init__(self, max_entries: int = _MAX_REPLAY_ENTRIES):
         self._max_entries = max_entries
@@ -96,6 +96,11 @@ class HandshakeReplayGuard:
             self._entries[key] = expires_at_ms
 
 
+# All desktop peers in this process share one replay namespace. Creating a
+# guard per peer would allow the same signed hello to be replayed on a new peer.
+_PROCESS_HANDSHAKE_REPLAY_GUARD = HandshakeReplayGuard()
+
+
 @dataclass(frozen=True)
 class DesktopHandshakeResult:
     response: dict
@@ -107,13 +112,13 @@ class DesktopHandshakeResult:
 class DesktopRemoteChannelHandshake:
     def __init__(self, *, session_id: str, device_id: str,
                  identity_store, device_registry,
-                 replay_guard: HandshakeReplayGuard,
+                 replay_guard: HandshakeReplayGuard | None = None,
                  now_ms: int | None = None):
         self.session_id = session_id
         self.device_id = device_id
         self.identity_store = identity_store
         self.device_registry = device_registry
-        self.replay_guard = replay_guard
+        self.replay_guard = replay_guard or _PROCESS_HANDSHAKE_REPLAY_GUARD
         self.now_ms = int(time.time() * 1000) if now_ms is None else now_ms
         self._completed = False
 
