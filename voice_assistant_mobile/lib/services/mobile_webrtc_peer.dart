@@ -261,7 +261,7 @@ class MobileWebRtcPeer {
         throw StateError('DataChannel closed before handshake');
       }
       _handshakeId = hello['handshake_id'] as String;
-      channel.send(RTCDataChannelMessage(jsonEncode(hello)));
+      await channel.send(RTCDataChannelMessage(jsonEncode(hello)));
     } catch (error) {
       onError?.call(error);
       await close();
@@ -310,7 +310,7 @@ class MobileWebRtcPeer {
         if (!await _authorized()) {
           throw StateError('Remote session was revoked before client_finish');
         }
-        channel.send(RTCDataChannelMessage.fromBinary(Uint8List.fromList(finish)));
+        await channel.send(RTCDataChannelMessage.fromBinary(Uint8List.fromList(finish)));
         _channelProtocolState = 'awaiting_server_finish';
         return;
       }
