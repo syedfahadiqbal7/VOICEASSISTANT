@@ -145,3 +145,13 @@ Current capability includes authenticated remote-session QR redemption, short-li
 ## Next implementation task
 
 Integrate the signed handshake and AEAD finish exchange into the actual DataChannel lifecycle on both peers. The channel must remain unusable until client_finish and server_finish authenticate successfully. Re-check active session authorization/revocation before each handshake transition and each frame. After secure establishment, continue rejecting application commands until the separate command allowlist, role authorization, and explicit human-approval gate are implemented. Add in-process end-to-end tests for the complete encrypted handshake/finish exchange before enabling any application payload handling.
+
+## Live DataChannel handshake integration (2026-12-10)
+
+- Wired the desktop aiortc DataChannel to accept only a bounded signed `client_hello`, validate it against the paired mobile identity and active session context, and return the signed `server_hello`.
+- The desktop creates separate directional AES-GCM codecs only after the signed handshake verifies. It requires an encrypted `client_finish` bound to the handshake ID before sending encrypted `server_finish`.
+- Wired the mobile Flutter DataChannel to create/sign `client_hello` using its paired mobile identity, verify the pinned desktop `server_hello`, derive directional keys, and exchange encrypted finish confirmations.
+- Both peers re-check active session authorization around handshake transitions and authenticated frame processing. Unexpected/malformed protocol input fails closed and closes the DataChannel.
+- After finish succeeds, authenticated application frames are still discarded. No remote command, desktop bridge action, or other application payload is dispatched; command allowlist, role/RBAC checks, and explicit human approval remain separate prerequisites.
+- Added a real in-process aiortc regression intended to exercise signed hello verification, server signature verification, encrypted finish exchange, and revocation re-check over SCTP. Latest CI must validate this integration before it is treated as complete.
+- Remaining validation: confirm Windows Python tests, Flutter analyzer/tests, Android build, and iOS simulator validation on the new branch head; then add Flutter-side lifecycle tests, handshake timeout/reconnect handling, and real device/TURN acceptance.
