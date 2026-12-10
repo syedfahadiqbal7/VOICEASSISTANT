@@ -1,8 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:cryptography/cryptography.dart';
-
 import 'mobile_identity_service.dart';
 import 'remote_channel_crypto.dart';
 
