@@ -118,7 +118,7 @@ void main() {
       final identity = MobileIdentityService(storage: _MemoryIdentityStorage());
       await identity.loadOrCreateForPairing();
       final desktopIdentity = await Ed25519().newKeyPair();
-      final desktopPublic = await desktopIdentity.extractPublicKey();
+      final desktopPublic = await desktopIdentity.extractPublicKey() as SimplePublicKey;
       final handshake = MobileRemoteChannelHandshake(
         identity: identity,
         sessionId: 'b' * 32,
