@@ -132,3 +132,16 @@ Current capability includes authenticated remote-session QR redemption, short-li
 - CI run #826 (run ID 48266367559, head ecfc970514a3c4bd455e914e3b5d2ed910ffc337) succeeded: Windows Python regression suite, Phase 0 smoke tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator build all passed. The real in-process aiortc DataChannel negotiation regression test is included in that run.
 
 - Follow-up key-schedule implementation is committed on the active branch: Python and Dart X25519/HKDF-SHA256 primitives plus cross-language fixed-vector tests. CI for these additions is pending; application DataChannel traffic remains disabled.
+
+## Latest remote-channel security hardening (2026-12-10)
+
+- Added the cross-platform AES-256-GCM frame codec in Python and Dart. Frames authenticate a version/direction/sequence header, enforce a 64 KiB plaintext ceiling, reject tampering and out-of-order/replayed frames, and use independent directional keys. Cross-language fixed-vector and negative tests are included.
+- Added signed X25519 handshake primitives in Python and Dart. The mobile hello is signed by the paired Ed25519 identity; the desktop response binds the full context and both ephemeral keys and is signed by the desktop identity pinned from the QR. Both sides derive the same two directional keys only after signature verification.
+- Desktop handshake replay protection now defaults to one bounded, thread-safe process-wide replay cache shared across peer instances. Callers may inject a dedicated cache for isolated tests.
+- Added a regression test proving that a signed client hello cannot be replayed through a second desktop handshake instance when the default cache is used.
+- CI run #842 passed on the previous branch head before this latest replay-cache hardening. The commits for the shared replay cache and its regression test have triggered a new CI run; their validation is pending.
+- Important limitation: the signed handshake and AEAD codecs are still primitives, not yet wired into the live mobile/desktop DataChannel. No encrypted finish confirmation has been exchanged. The DataChannel remains transport-only and all application command frames remain discarded. Do not describe the remote-control channel as secure or operational yet.
+
+## Next implementation task
+
+Integrate the signed handshake and AEAD finish exchange into the actual DataChannel lifecycle on both peers. The channel must remain unusable until client_finish and server_finish authenticate successfully. Re-check active session authorization/revocation before each handshake transition and each frame. After secure establishment, continue rejecting application commands until the separate command allowlist, role authorization, and explicit human-approval gate are implemented. Add in-process end-to-end tests for the complete encrypted handshake/finish exchange before enabling any application payload handling.
