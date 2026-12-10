@@ -287,7 +287,29 @@ class DesktopWebRtcPeer:
                     {"type": "server_finish", "handshake_id": self._channel_handshake.handshake_id},
                     sort_keys=True, separators=(",", ":"),
                 ).encode("utf-8"))
+                self._channel_protocol_state = "awaiting_client_ack"
                 channel.send(response)
+                return
+
+            if self._channel_protocol_state == "awaiting_client_ack":
+                if not isinstance(message, bytes) or self._inbound_frame_codec is None:
+                    raise RemoteChannelFrameError("Expected an encrypted client_ack frame")
+                if not self._authorized():
+                    raise PermissionError("The remote session was revoked before client_ack")
+                decoded = self._inbound_frame_codec.decode(message)
+                try:
+                    acknowledgement = json.loads(decoded.plaintext.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError) as error:
+                    raise RemoteChannelFrameError("Encrypted client_ack payload is malformed") from error
+                if (
+                    not isinstance(acknowledgement, dict)
+                    or set(acknowledgement) != {"type", "handshake_id"}
+                    or acknowledgement.get("type") != "client_ack"
+                    or acknowledgement.get("handshake_id") != self._channel_handshake.handshake_id
+                ):
+                    raise RemoteChannelFrameError("Encrypted client_ack confirmation is invalid")
+                if not self._authorized():
+                    raise PermissionError("The remote session was revoked before channel establishment")
                 self._channel_protocol_state = "established"
                 return
 
