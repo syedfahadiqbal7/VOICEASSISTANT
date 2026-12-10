@@ -286,7 +286,7 @@ class DesktopWebRtcPeer:
                 if not self._authorized():
                     raise PermissionError("The remote session was revoked before server_finish")
                 response = self._outbound_frame_codec.encode(json.dumps(
-                    {"type": "server_finish", "handshake_id": self._channel_handshake.handshake_id},
+                    {"type": "server_finish", "handshake_id": self._channel_handshake_id},
                     sort_keys=True, separators=(",", ":"),
                 ).encode("utf-8"))
                 self._channel_protocol_state = "awaiting_client_ack"
@@ -307,7 +307,7 @@ class DesktopWebRtcPeer:
                     not isinstance(acknowledgement, dict)
                     or set(acknowledgement) != {"type", "handshake_id"}
                     or acknowledgement.get("type") != "client_ack"
-                    or acknowledgement.get("handshake_id") != self._channel_handshake.handshake_id
+                    or acknowledgement.get("handshake_id") != self._channel_handshake_id
                 ):
                     raise RemoteChannelFrameError("Encrypted client_ack confirmation is invalid")
                 if not self._authorized():
