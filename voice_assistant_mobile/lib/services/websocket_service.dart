@@ -292,9 +292,29 @@ class WebSocketService extends ChangeNotifier {
     if (_remoteWebRtcPeer != null) {
       throw StateError('Remote WebRTC peer is already initialized');
     }
+    final sessionId = _lastRemoteSessionId;
+    final deviceId = _lastDeviceId;
+    final desktopIdentityId = await _secureStorage.read(key: 'desktop_identity_id');
+    final desktopPublicKey = await _secureStorage.read(key: 'desktop_identity_public_key');
+    if (sessionId.isEmpty ||
+        deviceId.isEmpty ||
+        desktopIdentityId == null ||
+        desktopPublicKey == null) {
+      throw StateError('Pinned remote identities and active session context are required');
+    }
     final peer = MobileWebRtcPeer(
       iceServers: _remoteIceConfiguration!.iceServers,
       signaling: _remoteSignaling!,
+      identity: MobileIdentityService(),
+      sessionId: sessionId,
+      mobileDeviceId: deviceId,
+      desktopIdentityId: desktopIdentityId,
+      desktopPublicKey: desktopPublicKey,
+      isSessionAuthorized: () async =>
+          isConnected &&
+          _lastRemoteSessionId == sessionId &&
+          _lastDeviceId == deviceId &&
+          _remoteSignaling?.isConnected == true,
       onStateChanged: notifyListeners,
       onError: (error) {
         lastError = 'Remote WebRTC transport: $error';
