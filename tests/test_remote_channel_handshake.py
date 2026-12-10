@@ -92,7 +92,7 @@ def test_desktop_handshake_authenticates_both_identities_and_derives_keys(tmp_pa
 
     from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
     remote = X25519PublicKey.from_public_bytes(
-        base64.urlsafe_b64decode(message["mobile_ephemeral_public_key"] + "==")
+        base64.urlsafe_b64decode(message["mobile_ephemeral_public_key"] + "=" * (-len(message["mobile_ephemeral_public_key"]) % 4))
     )
     from cryptography.hazmat.primitives.kdf.hkdf import HKDF
     from cryptography.hazmat.primitives import hashes
@@ -101,7 +101,7 @@ def test_desktop_handshake_authenticates_both_identities_and_derives_keys(tmp_pa
     mobile_keys = derive_remote_channel_keys(
         local_private_key=mobile_ephemeral,
         remote_public_key=base64.urlsafe_b64decode(
-            result.response["desktop_ephemeral_public_key"] + "=="
+            result.response["desktop_ephemeral_public_key"] + "=" * (-len(result.response["desktop_ephemeral_public_key"]) % 4)
         ),
         session_id="b" * 32,
         mobile_device_id="a" * 32,
