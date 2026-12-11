@@ -55,6 +55,7 @@ class MobileWebRtcPeer {
   RemoteChannelFrameCodec? _inboundFrameCodec;
   Future<void> _channelMessageQueue = Future<void>.value();
   String? _handshakeId;
+  Timer? _channelHandshakeTimer;
 
   bool get isConnected =>
       !_closed && _peer?.connectionState == RTCPeerConnectionState.RTCPeerConnectionStateConnected;
@@ -240,6 +241,13 @@ class MobileWebRtcPeer {
   Future<void> _beginChannelHandshake() async {
     if (_closed || _channelHandshake != null ||
         _channelProtocolState != 'awaiting_server_hello') return;
+    _channelHandshakeTimer?.cancel();
+    _channelHandshakeTimer = Timer(const Duration(seconds: 15), () {
+      if (_closed || _channelProtocolState == 'established') return;
+      final error = TimeoutException('Remote DataChannel handshake timed out');
+      onError?.call(error);
+      unawaited(close());
+    });
     try {
       if (!await _authorized()) {
         throw StateError('Remote session is no longer authorized');
@@ -343,6 +351,8 @@ class MobileWebRtcPeer {
           throw StateError('Remote session was revoked before client acknowledgement');
         }
         _channelProtocolState = 'established';
+        _channelHandshakeTimer?.cancel();
+        _channelHandshakeTimer = null;
         await channel.send(RTCDataChannelMessage.fromBinary(
           Uint8List.fromList(acknowledgement),
         ));
@@ -394,6 +404,8 @@ class MobileWebRtcPeer {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _channelHandshakeTimer?.cancel();
+    _channelHandshakeTimer = null;
     await _channelStateSubscription?.cancel();
     await _messageSubscription?.cancel();
     _channelStateSubscription = null;
