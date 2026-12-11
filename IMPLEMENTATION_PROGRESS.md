@@ -162,3 +162,14 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 
 - CI run #860 (run ID 48549870480, head `b26f1ad25ca1fc8ffc5b53badc984cc5ad807d00`) confirmed the previous handshake-ID fix was incomplete: the desktop still referenced `self._channel_handshake.handshake_id` when constructing `server_finish` and validating `client_ack`. Windows Python tests: 567 passed, 1 failed; Flutter validation/Android build and unsigned iOS Simulator validation passed.
 - Corrected both remaining accesses to use the accepted result's stored `self._channel_handshake_id`. Commit: `3b73eadc2a1fae2289d5e8aa523857963cbcadc9`. New branch-head CI is required before marking the handshake test green.
+
+
+## DataChannel ordering and handshake timeout hardening (2026-12-11)
+
+- CI run #862 (run ID 48566599742, head `b1465b5c114c045e2085a41a92fa31dae5c9d12c`) completed successfully: Windows Python regression suite, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation all passed. GitHub Release was skipped as expected for a non-tag event.
+- Serialized desktop DataChannel message processing through a fair `asyncio.Lock`; concurrent callbacks can no longer overlap protocol state transitions or AEAD receive-sequence updates. Added an arrival-order/non-overlap regression test.
+- Added a bounded 15-second desktop handshake deadline. If the client does not complete the signed/encrypted finish and acknowledgement exchange, the DataChannel and signaling session fail closed. Added a timeout regression test.
+- Added the matching 15-second mobile handshake deadline. It is cancelled after successful server-finish verification/acknowledgement and during peer cleanup.
+- Commits: desktop serialization `10e4dff428238e3f67a54b75a0f59b7c4e0022fd`; serialization regression `2f77c82caacd2370e7b5c006a72cb7bf20d7cbca`; desktop timeout `6da2fd5073207b63ef3141c61e0d4a6baecaf419`; timeout regression `dc8c91ac88858633fa76a9a3922c9c566add99d6`; mobile timeout `42edb8955f2ff88bb8477ba204ff55752c07cba0`.
+- Validation for these new commits is pending the latest branch-head CI. Mobile message processing already uses a serialized Future queue; no duplicate queue implementation was added.
+- Remaining: add focused Flutter lifecycle/timeout regression coverage, verify the new desktop tests and mobile timeout in CI, then proceed to reconnect/ICE restart and real-device/TURN acceptance. Do not enable application commands; RBAC, explicit human approval, and command authorization remain prerequisites.
