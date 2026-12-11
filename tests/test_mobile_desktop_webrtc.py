@@ -583,3 +583,51 @@ def test_real_aiortc_datachannel_completes_signed_aead_finish_before_establishme
             await desktop.close()
 
     asyncio.run(scenario())
+
+
+
+def test_desktop_datachannel_message_handlers_are_serialized_in_arrival_order():
+    async def scenario():
+        class Signaling:
+            async def close(self):
+                return None
+
+        peer = DesktopWebRtcPeer(
+            session_id="b" * 32,
+            device_id="a" * 32,
+            signaling_peer=Signaling(),
+            session_store=object(),
+            device_registry=object(),
+            identity_store=object(),
+        )
+        channel = object()
+        peer._data_channel = channel
+        started = asyncio.Event()
+        release_first = asyncio.Event()
+        active = 0
+        maximum_active = 0
+        processed = []
+
+        async def process(_channel, message):
+            nonlocal active, maximum_active
+            active += 1
+            maximum_active = max(maximum_active, active)
+            processed.append(message)
+            if message == "first":
+                started.set()
+                await release_first.wait()
+            active -= 1
+
+        peer._process_channel_message = process
+        first = asyncio.create_task(peer._handle_channel_message(channel, "first"))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        second = asyncio.create_task(peer._handle_channel_message(channel, "second"))
+        await asyncio.sleep(0)
+        assert processed == ["first"]
+        assert maximum_active == 1
+        release_first.set()
+        await asyncio.gather(first, second)
+        assert processed == ["first", "second"]
+        assert maximum_active == 1
+
+    asyncio.run(scenario())
