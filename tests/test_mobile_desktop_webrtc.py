@@ -631,3 +631,52 @@ def test_desktop_datachannel_message_handlers_are_serialized_in_arrival_order():
         assert maximum_active == 1
 
     asyncio.run(scenario())
+
+
+
+def test_desktop_datachannel_handshake_timeout_fails_closed(monkeypatch):
+    import mobile_api.desktop_webrtc as desktop_webrtc_module
+
+    monkeypatch.setattr(
+        desktop_webrtc_module, "_CHANNEL_HANDSHAKE_TIMEOUT_SECONDS", 0.01,
+    )
+
+    class SessionStore:
+        def authorize_desktop(self, **_kwargs):
+            return True
+
+    class Signaling:
+        def __init__(self):
+            self.closed = False
+        async def close(self):
+            self.closed = True
+
+    class Channel:
+        label = "voiceassistant-control-v1"
+        ordered = True
+        def __init__(self):
+            self.closed = False
+        def on(self, _event):
+            return lambda callback: callback
+        def close(self):
+            self.closed = True
+
+    async def scenario():
+        signaling = Signaling()
+        peer = DesktopWebRtcPeer(
+            session_id="b" * 32,
+            device_id="a" * 32,
+            signaling_peer=signaling,
+            session_store=SessionStore(),
+            device_registry=object(),
+            identity_store=object(),
+        )
+        channel = Channel()
+        peer._on_data_channel(channel)
+        await asyncio.sleep(0.05)
+        assert peer._channel_protocol_state == "failed"
+        assert peer._closed is True
+        assert channel.closed is True
+        assert signaling.closed is True
+
+    asyncio.run(scenario())
