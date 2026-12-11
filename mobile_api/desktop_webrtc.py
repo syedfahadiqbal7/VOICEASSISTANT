@@ -117,6 +117,10 @@ class DesktopWebRtcPeer:
         self._channel_handshake_id = None
         self._inbound_frame_codec = None
         self._outbound_frame_codec = None
+        # asyncio.Lock is fair: concurrently scheduled DataChannel callbacks
+        # acquire it in arrival order, so handshake state and AEAD counters
+        # cannot be advanced by overlapping message handlers.
+        self._channel_message_lock = asyncio.Lock()
 
     def _authorized(self) -> bool:
         return self.session_store.authorize_desktop(
@@ -232,6 +236,10 @@ class DesktopWebRtcPeer:
             asyncio.create_task(self._handle_channel_message(channel, message))
 
     async def _handle_channel_message(self, channel, message) -> None:
+        async with self._channel_message_lock:
+            await self._process_channel_message(channel, message)
+
+    async def _process_channel_message(self, channel, message) -> None:
         try:
             if self._closed or channel is not self._data_channel or not self._authorized():
                 raise PermissionError("The remote session is no longer authorized")
