@@ -31,6 +31,7 @@ _MAX_SDP_BYTES = 48 * 1024
 _MAX_CANDIDATE_BYTES = 4096
 _MAX_PENDING_CANDIDATES = 128
 _DATA_CHANNEL_LABEL = "voiceassistant-control-v1"
+_CHANNEL_HANDSHAKE_TIMEOUT_SECONDS = 15
 
 
 def parse_ice_candidate(payload: Any):
@@ -121,6 +122,7 @@ class DesktopWebRtcPeer:
         # acquire it in arrival order, so handshake state and AEAD counters
         # cannot be advanced by overlapping message handlers.
         self._channel_message_lock = asyncio.Lock()
+        self._channel_handshake_timeout_task = None
 
     def _authorized(self) -> bool:
         return self.session_store.authorize_desktop(
@@ -228,12 +230,39 @@ class DesktopWebRtcPeer:
             channel.close()
             return
         self._data_channel = channel
+        self._channel_handshake_timeout_task = asyncio.create_task(
+            self._watch_channel_handshake_timeout(channel),
+        )
 
         @channel.on("message")
         def _handle_authenticated_channel_message(message):
             # aiortc invokes event handlers on the peer's event loop. Keep all
             # protocol transitions serialized by this task and fail closed.
             asyncio.create_task(self._handle_channel_message(channel, message))
+
+    async def _watch_channel_handshake_timeout(self, channel) -> None:
+        try:
+            await asyncio.sleep(_CHANNEL_HANDSHAKE_TIMEOUT_SECONDS)
+            if (
+                channel is self._data_channel
+                and not self._closed
+                and self._channel_protocol_state != "established"
+            ):
+                logger.warning("Remote DataChannel handshake timed out")
+                self._channel_protocol_state = "failed"
+                self._closed = True
+                channel.close()
+                await self.signaling_peer.close()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Remote DataChannel handshake timeout cleanup failed")
+            self._closed = True
+            self._channel_protocol_state = "failed"
+            try:
+                await self.signaling_peer.close()
+            except Exception:
+                pass
 
     async def _handle_channel_message(self, channel, message) -> None:
         async with self._channel_message_lock:
@@ -321,6 +350,10 @@ class DesktopWebRtcPeer:
                 if not self._authorized():
                     raise PermissionError("The remote session was revoked before channel establishment")
                 self._channel_protocol_state = "established"
+                timeout_task = self._channel_handshake_timeout_task
+                self._channel_handshake_timeout_task = None
+                if timeout_task is not None:
+                    timeout_task.cancel()
                 return
 
             if self._channel_protocol_state == "established":
@@ -383,6 +416,10 @@ class DesktopWebRtcPeer:
         if self._closed and self._peer_connection is None:
             return
         self._closed = True
+        timeout_task = self._channel_handshake_timeout_task
+        self._channel_handshake_timeout_task = None
+        if timeout_task is not None and timeout_task is not asyncio.current_task():
+            timeout_task.cancel()
         channel = self._data_channel
         self._data_channel = None
         if channel is not None:
