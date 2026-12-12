@@ -680,3 +680,73 @@ def test_desktop_datachannel_handshake_timeout_fails_closed(monkeypatch):
         assert signaling.closed is True
 
     asyncio.run(scenario())
+
+
+def test_desktop_disconnected_connection_gets_bounded_recovery_grace(monkeypatch):
+    import mobile_api.desktop_webrtc as desktop_webrtc_module
+
+    async def quick_sleep(_seconds):
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(desktop_webrtc_module.asyncio, "sleep", quick_sleep)
+
+    class Signaling:
+        def __init__(self):
+            self.closed = False
+        async def close(self):
+            self.closed = True
+
+    class PeerConnection:
+        connectionState = "disconnected"
+
+    async def scenario():
+        signaling = Signaling()
+        peer = DesktopWebRtcPeer(
+            session_id="b" * 32,
+            device_id="a" * 32,
+            signaling_peer=signaling,
+            session_store=object(),
+            device_registry=object(),
+            identity_store=object(),
+        )
+        peer._peer_connection = PeerConnection()
+        peer._on_connection_state()
+        await asyncio.sleep(0)
+        assert signaling.closed is True
+        assert peer._closed is True
+
+    asyncio.run(scenario())
+
+
+def test_desktop_connection_recovery_cancels_disconnect_grace():
+    class Signaling:
+        def __init__(self):
+            self.closed = False
+        async def close(self):
+            self.closed = True
+
+    class PeerConnection:
+        connectionState = "disconnected"
+
+    async def scenario():
+        signaling = Signaling()
+        peer = DesktopWebRtcPeer(
+            session_id="b" * 32,
+            device_id="a" * 32,
+            signaling_peer=signaling,
+            session_store=object(),
+            device_registry=object(),
+            identity_store=object(),
+        )
+        connection = PeerConnection()
+        peer._peer_connection = connection
+        peer._on_connection_state()
+        recovery_task = peer._connection_recovery_task
+        connection.connectionState = "connected"
+        peer._on_connection_state()
+        assert peer._connection_recovery_task is None
+        assert recovery_task.cancelled() or recovery_task.cancelling()
+        assert signaling.closed is False
+        await peer.close()
+
+    asyncio.run(scenario())
