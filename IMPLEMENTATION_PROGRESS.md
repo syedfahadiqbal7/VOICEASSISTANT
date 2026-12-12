@@ -184,3 +184,11 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - These changes provide bounded failure cleanup, not ICE restart or automatic reconnection. The signaling protocol currently accepts only the initial SDP offer; renegotiation/ICE restart needs a separately specified authenticated flow and replay-safe offer generation. Do not imply that reconnection is implemented.
 - Validation for the new disconnect-recovery commits is pending the latest branch-head CI. Remaining: add mobile lifecycle regression coverage, validate current Windows/Flutter/iOS/Android jobs, then design authenticated ICE restart/reconnect and proceed to real device/TURN acceptance.
 - Application commands remain disabled pending the separate command allowlist, workspace RBAC, verified human identity, and explicit human approval gates.
+
+
+## December 2026 completion execution (2026-12-12)
+
+- Added `DECEMBER_2026_COMPLETION_PLAN.md` with the 31 December release-candidate target, remote transport/security, identity/RBAC/scanner, and Sales & Marketing workstreams, acceptance gates, sequencing, and external dependencies.
+- CI run #872 (run ID 48961430754, head `72c3155edf7b410c6dc232eec9f47f269ac8b340`) completed successfully across Windows Python tests, Flutter validation, Android build, and unsigned iOS simulator validation.
+- Began the next mobile lifecycle testability task by extracting the transient-disconnect grace timer into a pure Dart `RemoteDisconnectRecovery` component. It is integrated into `MobileWebRtcPeer` and has focused tests for recovery cancellation, timeout, disposal, and invalid duration.
+- This lifecycle extraction and its tests are not yet CI-validated. The December plan is a target, not a claim that all milestones can be guaranteed; live provider credentials, Coturn infrastructure, Keycloak configuration, and real-device/network acceptance remain external dependencies.

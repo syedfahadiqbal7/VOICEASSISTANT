@@ -8,6 +8,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'mobile_identity_service.dart';
 import 'remote_channel_frame.dart';
 import 'remote_channel_handshake.dart';
+import 'remote_disconnect_recovery.dart';
 import 'remote_signaling_service.dart';
 
 /// Mobile-side WebRTC transport for the authenticated remote-session flow.
@@ -38,6 +39,8 @@ class MobileWebRtcPeer {
   final Future<bool> Function() isSessionAuthorized;
   final VoidCallback? onStateChanged;
   final void Function(Object error)? onError;
+  final Duration disconnectRecoveryGracePeriod;
+  late final RemoteDisconnectRecovery _disconnectRecovery;
 
   RTCPeerConnection? _peer;
   RTCDataChannel? _dataChannel;
@@ -56,7 +59,6 @@ class MobileWebRtcPeer {
   Future<void> _channelMessageQueue = Future<void>.value();
   String? _handshakeId;
   Timer? _channelHandshakeTimer;
-  Timer? _connectionRecoveryTimer;
 
   bool get isConnected =>
       !_closed && _peer?.connectionState == RTCPeerConnectionState.RTCPeerConnectionStateConnected;
@@ -190,28 +192,16 @@ class MobileWebRtcPeer {
     onStateChanged?.call();
     if (_closed) return;
     if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
-      _connectionRecoveryTimer?.cancel();
-      _connectionRecoveryTimer = null;
+      _disconnectRecovery.onConnected();
       return;
     }
     if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
-      _connectionRecoveryTimer ??= Timer(const Duration(seconds: 8), () {
-        _connectionRecoveryTimer = null;
-        if (_closed) return;
-        final current = _peer?.connectionState;
-        if (current == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
-          onError?.call(TimeoutException(
-            'WebRTC connection did not recover within the grace period',
-          ));
-          unawaited(close());
-        }
-      });
+      _disconnectRecovery.onDisconnected();
       return;
     }
     if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
         state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
-      _connectionRecoveryTimer?.cancel();
-      _connectionRecoveryTimer = null;
+      _disconnectRecovery.dispose();
       unawaited(close());
     }
   }
@@ -435,8 +425,7 @@ class MobileWebRtcPeer {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    _connectionRecoveryTimer?.cancel();
-    _connectionRecoveryTimer = null;
+    _disconnectRecovery.dispose();
     _channelHandshakeTimer?.cancel();
     _channelHandshakeTimer = null;
     await _channelStateSubscription?.cancel();
