@@ -56,6 +56,7 @@ class MobileWebRtcPeer {
   Future<void> _channelMessageQueue = Future<void>.value();
   String? _handshakeId;
   Timer? _channelHandshakeTimer;
+  Timer? _connectionRecoveryTimer;
 
   bool get isConnected =>
       !_closed && _peer?.connectionState == RTCPeerConnectionState.RTCPeerConnectionStateConnected;
@@ -99,7 +100,7 @@ class MobileWebRtcPeer {
         }
         unawaited(_sendCandidate(candidate));
       };
-      peer.onConnectionState = (_) => onStateChanged?.call();
+      peer.onConnectionState = _handlePeerConnectionState;
       peer.onIceConnectionState = (_) => onStateChanged?.call();
       peer.onDataChannel = _attachDataChannel;
 
@@ -182,6 +183,36 @@ class MobileWebRtcPeer {
         throw StateError('Mobile peer is configured as offerer; renegotiation offers are not accepted');
       default:
         throw const FormatException('Unsupported WebRTC signaling message');
+    }
+  }
+
+  void _handlePeerConnectionState(RTCPeerConnectionState state) {
+    onStateChanged?.call();
+    if (_closed) return;
+    if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+      _connectionRecoveryTimer?.cancel();
+      _connectionRecoveryTimer = null;
+      return;
+    }
+    if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
+      _connectionRecoveryTimer ??= Timer(const Duration(seconds: 8), () {
+        _connectionRecoveryTimer = null;
+        if (_closed) return;
+        final current = _peer?.connectionState;
+        if (current == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
+          onError?.call(TimeoutException(
+            'WebRTC connection did not recover within the grace period',
+          ));
+          unawaited(close());
+        }
+      });
+      return;
+    }
+    if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
+        state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
+      _connectionRecoveryTimer?.cancel();
+      _connectionRecoveryTimer = null;
+      unawaited(close());
     }
   }
 
@@ -404,6 +435,8 @@ class MobileWebRtcPeer {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _connectionRecoveryTimer?.cancel();
+    _connectionRecoveryTimer = null;
     _channelHandshakeTimer?.cancel();
     _channelHandshakeTimer = null;
     await _channelStateSubscription?.cancel();
