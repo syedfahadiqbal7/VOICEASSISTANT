@@ -685,8 +685,10 @@ def test_desktop_datachannel_handshake_timeout_fails_closed(monkeypatch):
 def test_desktop_disconnected_connection_gets_bounded_recovery_grace(monkeypatch):
     import mobile_api.desktop_webrtc as desktop_webrtc_module
 
+    original_sleep = asyncio.sleep
+
     async def quick_sleep(_seconds):
-        await asyncio.sleep(0)
+        await original_sleep(0)
 
     monkeypatch.setattr(desktop_webrtc_module.asyncio, "sleep", quick_sleep)
 
