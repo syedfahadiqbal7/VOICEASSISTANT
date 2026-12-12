@@ -173,3 +173,14 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Commits: desktop serialization `10e4dff428238e3f67a54b75a0f59b7c4e0022fd`; serialization regression `2f77c82caacd2370e7b5c006a72cb7bf20d7cbca`; desktop timeout `6da2fd5073207b63ef3141c61e0d4a6baecaf419`; timeout regression `dc8c91ac88858633fa76a9a3922c9c566add99d6`; mobile timeout `42edb8955f2ff88bb8477ba204ff55752c07cba0`.
 - Validation for these new commits is pending the latest branch-head CI. Mobile message processing already uses a serialized Future queue; no duplicate queue implementation was added.
 - Remaining: add focused Flutter lifecycle/timeout regression coverage, verify the new desktop tests and mobile timeout in CI, then proceed to reconnect/ICE restart and real-device/TURN acceptance. Do not enable application commands; RBAC, explicit human approval, and command authorization remain prerequisites.
+
+
+## CI #868 and bounded disconnect recovery (2026-12-12)
+
+- CI run #868 (run ID 48734065998, head `f320a76d86a2fd4579d8c3f00194491dd93efbc5`) completed successfully. Windows Python security/reliability regression tests, Phase 0 smoke tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation passed. Release publishing was skipped as expected for a non-tag event.
+- Added bounded disconnect recovery cleanup on both peers. Mobile cancels the grace timer if the peer returns to Connected; if it remains Disconnected for 8 seconds, or enters Failed/Closed, it closes the peer and clears transport resources. Desktop uses the same 8-second grace period, cancels it on recovery, and closes the signaling attachment if the connection remains disconnected or becomes failed/closed.
+- Added desktop regression tests for timeout cleanup and successful recovery cancellation. A test-stub correction was committed after review.
+- Commits after the green CI: mobile recovery `08214d67207d86c8bc1a591090f12b1ca8c4e58c`; desktop recovery `7cde149cd42a19e0c637e0b9891647420be80d77`; desktop recovery tests `b7fbff55404ec5060dd0fb78726f37e0a84e5429`; test stub correction `f46f1a08741f52d08fbef4400ca79eb351a2ff2d`.
+- These changes provide bounded failure cleanup, not ICE restart or automatic reconnection. The signaling protocol currently accepts only the initial SDP offer; renegotiation/ICE restart needs a separately specified authenticated flow and replay-safe offer generation. Do not imply that reconnection is implemented.
+- Validation for the new disconnect-recovery commits is pending the latest branch-head CI. Remaining: add mobile lifecycle regression coverage, validate current Windows/Flutter/iOS/Android jobs, then design authenticated ICE restart/reconnect and proceed to real device/TURN acceptance.
+- Application commands remain disabled pending the separate command allowlist, workspace RBAC, verified human identity, and explicit human approval gates.
