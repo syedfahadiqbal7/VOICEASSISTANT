@@ -27,7 +27,19 @@ class MobileWebRtcPeer {
     required this.isSessionAuthorized,
     this.onStateChanged,
     this.onError,
-  });
+    this.disconnectRecoveryGracePeriod = const Duration(seconds: 8),
+  }) {
+    _disconnectRecovery = RemoteDisconnectRecovery(
+      gracePeriod: disconnectRecoveryGracePeriod,
+      onExpired: () {
+        if (_closed) return;
+        onError?.call(TimeoutException(
+          'WebRTC connection did not recover within the grace period',
+        ));
+        unawaited(close());
+      },
+    );
+  }
 
   final List<Map<String, dynamic>> iceServers;
   final RemoteSignalingService signaling;
