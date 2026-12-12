@@ -11,6 +11,9 @@ import 'package:web_socket_channel/io.dart';
 
 import 'mobile_identity_service.dart';
 import 'signaling_envelope.dart';
+import 'ice_server_configuration.dart';
+import 'remote_signaling_service.dart';
+import 'mobile_webrtc_peer.dart';
 
 class WebSocketService extends ChangeNotifier {
   WebSocketChannel? _channel;
@@ -18,6 +21,18 @@ class WebSocketService extends ChangeNotifier {
   Timer? _connectTimeout;
   Timer? _reconnectTimer;
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
+  RemoteSignalingService? _remoteSignaling;
+  IceServerConfiguration? _remoteIceConfiguration;
+  MobileWebRtcPeer? _remoteWebRtcPeer;
+
+  /// Receives verified desktop SDP/ICE envelopes once a WebRTC peer is attached.
+  Function(Map<String, dynamic>)? onRemoteSignalingEnvelope;
+
+  bool get isRemoteSignalingConnected => _remoteSignaling?.isConnected == true;
+  bool get isRemoteWebRtcConnected => _remoteWebRtcPeer?.isConnected == true;
+  bool get isRemoteDataChannelOpen => _remoteWebRtcPeer?.isDataChannelOpen == true;
+  List<Map<String, dynamic>> get remoteIceServers =>
+      _remoteIceConfiguration?.iceServers ?? const [];
 
   int _connectionGeneration = 0;
   int _reconnectAttempts = 0;
@@ -162,7 +177,174 @@ class WebSocketService extends ChangeNotifier {
     }
   }
 
+  Future<void> _closeRemoteTransport() async {
+    final peer = _remoteWebRtcPeer;
+    _remoteWebRtcPeer = null;
+    if (peer != null) await peer.close();
+    final signaling = _remoteSignaling;
+    _remoteSignaling = null;
+    _remoteIceConfiguration = null;
+    if (signaling != null) await signaling.close();
+  }
+
+  Future<void> _prepareRemoteTransport(int generation) async {
+    if (_lastRemoteSessionId.isEmpty ||
+        _lastRemoteSessionTicket.isEmpty ||
+        _lastDeviceId.isEmpty ||
+        !isConnected ||
+        generation != _connectionGeneration) {
+      return;
+    }
+    await _closeRemoteTransport();
+    if (!isConnected || generation != _connectionGeneration) return;
+
+    try {
+      final rawHost = _lastHost;
+      if (rawHost == null) throw StateError('Remote desktop endpoint is unavailable');
+      final socketUri = Uri.parse(rawHost);
+      if (socketUri.scheme != 'wss' || socketUri.host.isEmpty) {
+        throw const FormatException('Cross-network remote sessions require a trusted WSS endpoint');
+      }
+      final desktopEndpoint = socketUri.replace(
+        scheme: 'https',
+        path: '',
+        query: '',
+        fragment: '',
+      );
+      final identityId = await _secureStorage.read(key: 'desktop_identity_id');
+      final publicKey = await _secureStorage.read(key: 'desktop_identity_public_key');
+      if (identityId == null ||
+          !RegExp(r'^[0-9a-f]{32}$').hasMatch(identityId) ||
+          publicKey == null ||
+          publicKey.length != 43) {
+        throw StateError('Pinned desktop identity is unavailable; scan a fresh signed QR code');
+      }
+
+      final ice = await IceServerConfiguration.fetch(
+        desktopEndpoint: desktopEndpoint,
+        sessionId: _lastRemoteSessionId,
+        accessTicket: _lastRemoteSessionTicket,
+        deviceId: _lastDeviceId,
+      );
+      if (!isConnected || generation != _connectionGeneration) return;
+
+      final signaling = RemoteSignalingService(
+        identity: MobileIdentityService(),
+        onEnvelope: (envelope) {
+          final peer = _remoteWebRtcPeer;
+          if (peer != null) {
+            unawaited(peer.handleSignalingEnvelope(envelope).catchError((Object error) {
+              if (generation == _connectionGeneration) {
+                lastError = 'WebRTC signaling rejected: $error';
+                notifyListeners();
+              }
+            }));
+          }
+          onRemoteSignalingEnvelope?.call(envelope);
+          if (envelope['message_type'] == 'session.end') {
+            unawaited(_clearRemoteSessionCredentials());
+          }
+        },
+        onError: (error) {
+          if (generation != _connectionGeneration) return;
+          lastError = 'Remote signaling failed: $error';
+          notifyListeners();
+        },
+        onDisconnected: () {
+          if (generation != _connectionGeneration || _lastRemoteSessionId.isEmpty) return;
+          lastError = 'Remote signaling disconnected. Reconnect the remote session.';
+          notifyListeners();
+        },
+      );
+      await signaling.connect(
+        desktopEndpoint: desktopEndpoint,
+        sessionId: _lastRemoteSessionId,
+        accessTicket: _lastRemoteSessionTicket,
+        deviceId: _lastDeviceId,
+        desktopIdentityId: identityId,
+        desktopPublicKey: publicKey,
+      );
+      if (!isConnected || generation != _connectionGeneration) {
+        await signaling.close();
+        return;
+      }
+      _remoteIceConfiguration = ice;
+      _remoteSignaling = signaling;
+      lastError = null;
+      notifyListeners();
+      // The signed remote-session QR is an explicit owner-approved action.
+      // Start negotiation automatically so both peers join the same session.
+      await startRemoteWebRtc();
+    } catch (error) {
+      if (generation != _connectionGeneration) return;
+      lastError = 'Secure WebRTC signaling is not ready: $error';
+      await _closeRemoteTransport();
+      notifyListeners();
+    }
+  }
+
+  /// Starts the mobile offerer after the owner-approved signed QR session and
+  /// authenticated signaling channel are established.
+  Future<void> startRemoteWebRtc() async {
+    if (!isConnected || !isRemoteSignalingConnected || _remoteIceConfiguration == null) {
+      throw StateError('Authenticated remote session, signaling, and ICE configuration are required');
+    }
+    if (_remoteWebRtcPeer != null) {
+      throw StateError('Remote WebRTC peer is already initialized');
+    }
+    final sessionId = _lastRemoteSessionId;
+    final deviceId = _lastDeviceId;
+    final desktopIdentityId = await _secureStorage.read(key: 'desktop_identity_id');
+    final desktopPublicKey = await _secureStorage.read(key: 'desktop_identity_public_key');
+    if (sessionId.isEmpty ||
+        deviceId.isEmpty ||
+        desktopIdentityId == null ||
+        desktopPublicKey == null) {
+      throw StateError('Pinned remote identities and active session context are required');
+    }
+    final peer = MobileWebRtcPeer(
+      iceServers: _remoteIceConfiguration!.iceServers,
+      signaling: _remoteSignaling!,
+      identity: MobileIdentityService(),
+      sessionId: sessionId,
+      mobileDeviceId: deviceId,
+      desktopIdentityId: desktopIdentityId,
+      desktopPublicKey: desktopPublicKey,
+      isSessionAuthorized: () async =>
+          isConnected &&
+          _lastRemoteSessionId == sessionId &&
+          _lastDeviceId == deviceId &&
+          _remoteSignaling?.isConnected == true,
+      onStateChanged: notifyListeners,
+      onError: (error) {
+        lastError = 'Remote WebRTC transport: $error';
+        notifyListeners();
+      },
+    );
+    _remoteWebRtcPeer = peer;
+    try {
+      await peer.startAsOfferer();
+    } catch (_) {
+      if (identical(_remoteWebRtcPeer, peer)) _remoteWebRtcPeer = null;
+      await peer.close();
+      rethrow;
+    }
+    notifyListeners();
+  }
+
+  Future<void> sendRemoteSignaling({
+    required String messageType,
+    required Map<String, dynamic> payload,
+  }) async {
+    final signaling = _remoteSignaling;
+    if (signaling == null || !signaling.isConnected) {
+      throw StateError('Secure remote signaling is not connected');
+    }
+    await signaling.send(messageType: messageType, payload: payload);
+  }
+
   Future<void> _clearRemoteSessionCredentials() async {
+    await _closeRemoteTransport();
     _lastRemoteSessionId = "";
     _lastRemoteSessionTicket = "";
     _lastRemoteSessionExpiresAtMs = 0;
@@ -179,6 +361,7 @@ class WebSocketService extends ChangeNotifier {
   Future<void> forgetSavedConnection() async {
     // Forgetting credentials must also stop the live socket and its reconnect loop.
     _manualDisconnect = true;
+    await _closeRemoteTransport();
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     ++_connectionGeneration;
@@ -699,6 +882,7 @@ class WebSocketService extends ChangeNotifier {
   }
 
   void _connectInternal() {
+    unawaited(_closeRemoteTransport());
     final generation = ++_connectionGeneration;
     _connectTimeout?.cancel();
     _connectTimeout = null;
@@ -859,6 +1043,7 @@ class WebSocketService extends ChangeNotifier {
     required int generation,
     bool retry = true,
   }) {
+    unawaited(_closeRemoteTransport());
     if (generation != _connectionGeneration) return;
     ++_connectionGeneration;
     _connectTimeout?.cancel();
@@ -906,6 +1091,7 @@ class WebSocketService extends ChangeNotifier {
 
   void disconnect() {
     _manualDisconnect = true;
+    unawaited(_closeRemoteTransport());
     unawaited(_setAutoConnect(false));
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
@@ -1036,6 +1222,9 @@ class WebSocketService extends ChangeNotifier {
           statusColor = "#27AE60";
           lastError = null;
           unawaited(_persistConnection(_connectionGeneration));
+          if (_lastRemoteSessionId.isNotEmpty) {
+            unawaited(_prepareRemoteTransport(_connectionGeneration));
+          }
           Future.delayed(const Duration(milliseconds: 200), () {
             if (isConnected) {
               requestSessionState();
@@ -1159,6 +1348,7 @@ class WebSocketService extends ChangeNotifier {
   @override
   void dispose() {
     _manualDisconnect = true;
+    unawaited(_closeRemoteTransport());
     _reconnectTimer?.cancel();
     _connectTimeout?.cancel();
     _approvalTimeout?.cancel();

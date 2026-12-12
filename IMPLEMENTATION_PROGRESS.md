@@ -1,0 +1,194 @@
+# VoiceAssistant implementation progress
+
+## Baseline and source of truth
+
+- Canonical source: syedfahadiqbal7/VOICEASSISTANT.
+- Active implementation branch: feature/short-lived-turn-credentials.
+- Work is based on the official GitHub repository, not the older uploaded ZIP snapshot.
+
+## Completed in this workstream
+
+### Authenticated ICE configuration endpoint
+
+- Added strict STUN/TURN URL validation and Coturn REST short-lived credentials bound to expiry and device ID.
+- Added HTTPS-only GET /remote/ice-servers, protected by active device-bound remote-session tickets and per-device rate limiting.
+- Shared TURN secret is never returned to clients.
+- Responses use Cache-Control: no-store, private and Pragma: no-cache.
+- Added Python unit/API regression tests and included them in Windows CI.
+
+### Self-hosted Coturn deployment foundation
+
+- Added docker-compose.turn.yml with a pinned Coturn image, required-secret/public-IP interpolation, TLS certificate mounts, bounded relay ports, disabled CLI, peer restrictions, read-only root filesystem, dropped Linux capabilities, and no-new-privileges.
+- Added .env.turn.example with placeholder-only values.
+- Added docs/COTURN_DEPLOYMENT.md covering setup, DNS/TLS, firewall ports, secret handling/rotation, and validation limits.
+- Added tests/test_turn_deployment.py to validate Compose YAML and security-sensitive deployment invariants.
+- Added the deployment test to the Windows CI regression command.
+
+### Mobile ICE configuration client foundation
+
+- Added IceServerConfiguration with strict response shape, URL scheme/authority/query, expiry, TURN credential format, device binding, and cache-policy validation.
+- Added authenticated HTTPS fetch support using the active session ID, ticket, and paired device ID; redirects are rejected and response size/time are bounded.
+- Added Flutter unit tests for valid STUN/TURN parsing, expired/overlong credentials, malformed URLs, embedded credentials, mismatched device binding, and HTTPS-only endpoint enforcement.
+- The validated ICE configuration is now consumed by the mobile RTCPeerConnection offerer and the desktop WebRTC peer.
+
+### Mobile WebRTC peer and DataChannel transport
+
+- Added the `flutter_webrtc` dependency and a mobile RTCPeerConnection implementation using the authenticated ICE configuration and existing signed signaling client.
+- Added an on-demand mobile offerer lifecycle: creates an ordered SCTP DataChannel, creates/sets a local SDP offer, sends the signed offer, applies a verified SDP answer, and exchanges bounded ICE candidates.
+- Buffers local ICE candidates until the signed SDP offer is sent, and queues bounded remote candidates received before the answer is applied.
+- Integrated the peer lifecycle with `WebSocketService`; after the owner-approved signed remote QR session establishes authenticated signaling, mobile automatically creates the SDP offer and ordered DataChannel. Peer state is exposed and peer resources are closed with remote-session cleanup.
+- The DataChannel is transport-only at this stage. Incoming application frames are deliberately drained and discarded; no commands are sent or accepted until the authenticated ephemeral-key handshake, AEAD framing, and command authorization protocol are implemented.
+- Added unit tests for ICE candidate shape, type, size, and media-index validation.
+- The desktop aiortc peer and in-process relay attachment are now implemented; end-to-end negotiation still awaits CI and real device/network validation.
+
+### Desktop WebRTC peer and local signaling attachment
+
+- Added an in-process desktop signaling adapter that attaches the local WebRTC worker to the existing relay without opening another localhost port or weakening the loopback-only desktop signaling boundary.
+- The adapter reuses the same relay verification path for mobile signatures, session/device binding, sequence/replay checks, rate limits, and periodic active-session revalidation.
+- Added a desktop aiortc RTCPeerConnection worker. It receives the mobile signed SDP offer, validates it, creates and sends a signed SDP answer, and accepts bounded trickled ICE candidates.
+- Desktop ICE servers are built from the same server-side STUN/TURN environment policy and use device-bound, short-lived Coturn REST credentials. TURN shared secret remains local to the desktop/server and is not sent to the mobile peer.
+- The desktop QR session UI starts the local peer only after the device-bound session becomes active, and revocation/expiry stops the peer. The mobile app automatically starts its offerer after the authenticated signaling channel is established.
+- Added pinned aiortc 1.17.2 and PyAV 18.1.1 dependencies; PyAV is pinned to a release with CPython 3.11 Windows ABI3 wheels. Added Windows CI tests for desktop ICE config, candidate validation, signed answer generation, and local signaling queue behavior.
+- The DataChannel is accepted only when its label and ordered mode match the protocol, but application frames are intentionally discarded. No remote commands are dispatched until the authenticated ephemeral-key handshake, AEAD framing, and command authorization protocol are implemented.
+- This is a desktop negotiation foundation, not a verified end-to-end mobile/desktop connection. No live TURN allocation or separate-NAT test has been performed.
+
+### Mobile signed signaling client foundation
+
+- Added `RemoteSignalingService` for the authenticated mobile signaling WebSocket at `/remote/signaling/mobile/{session_id}`.
+- Connects only through the trusted HTTPS desktop endpoint upgraded to WSS and sends the device ID, session ID, and short-lived session ticket in authentication headers.
+- Signs outbound SDP/ICE signaling envelopes with the paired mobile Ed25519 identity and verifies inbound desktop signatures against the pinned desktop public key.
+- Enforces session/sender/recipient binding, bounded message lifetime, supported signaling message types, canonical signatures, and monotonically increasing sequence numbers.
+- Serializes both inbound verification and outbound signing/sends so asynchronous crypto cannot reorder protocol sequence numbers.
+- Added unit tests for valid signatures, identity/session mismatch, expiry, replay/out-of-order sequence, unsupported message types, tampering, and malformed signatures.
+- Integrated the ICE configuration and signed signaling client into `WebSocketService` for signed remote-session QR connections: after the authenticated desktop WebSocket connects, the mobile app fetches fresh device-bound ICE configuration and opens the authenticated WSS signaling channel.
+- Exposes the validated ICE server list, signaling connection state, a verified-envelope callback for the future WebRTC peer, and a typed signaling send method.
+- Closes the signaling channel and clears transient ICE state on reconnect, manual disconnect, forgotten connection, remote-session revocation/expiry, `session.end`, and service disposal.
+- The signaling WebSocket handshake is awaited with a bounded timeout before the client reports it connected.
+- The mobile signaling client is connected to the mobile RTCPeerConnection lifecycle; the desktop peer is now attached through the same authenticated relay path.
+
+
+### Ephemeral remote-channel key schedule foundation
+
+- Added a shared X25519 + HKDF-SHA256 key schedule in Python and Dart using the same protocol domain separator, canonical context JSON, salt derivation, HKDF info string, and directional 32-byte key split.
+- Context binds the derived key material to protocol version, session ID, mobile device ID, and desktop identity ID. Mobile-to-desktop and desktop-to-mobile keys are distinct.
+- Added deterministic cross-language interoperability vectors and negative tests for malformed public-key lengths and invalid context identifiers.
+- This commit adds primitives only. It does not yet exchange handshake messages, authenticate ephemeral public keys, instantiate AES-GCM/AEAD frames, or enable DataChannel application messages. Both peers must authenticate the complete handshake transcript with their already-pinned Ed25519 identities before any derived key can be used.
+
+## Verification
+
+- CI run #778 (run ID 48036604927) succeeded:
+  - Windows Python regression suite: 542 passed.
+  - Phase 0 smoke tests: 16 passed.
+  - Flutter analyzer and 38 tests passed.
+  - Android release APK build passed.
+  - Unsigned iOS Simulator build passed.
+- CI run #782 (run ID 48040030668) succeeded after the Coturn deployment additions:
+  - Windows Python regression test step passed.
+  - Phase 0 smoke test step passed.
+  - Flutter analyzer and test step passed.
+  - Android APK build passed.
+  - Unsigned iOS Simulator validation passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- CI run #796 (run ID 48044398057, head a2d8e312c919f2ce3e48179387bfb51913c0fc36) succeeded after the mobile ICE configuration client and tests were added:
+  - Windows Python regression suite: 546 passed.
+  - Phase 0 smoke tests: 16 passed, 0 failed.
+  - Flutter analyzer passed and all 44 Flutter tests passed.
+  - Android APK build passed.
+  - Unsigned iOS Simulator build passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- CI emitted forward-compatibility warnings that the current Android Gradle, Kotlin and Gradle versions will need upgrades before future Flutter releases; these are warnings, not failures.
+- CI run #650 (run ID 48065058443, head 6b2ed863525688b909641864ff4d9ccdd46e58df) succeeded after the signed mobile signaling client and tests were added:
+  - Windows Python regression suite: 546 passed.
+  - Phase 0 smoke tests: 16 passed, 0 failed.
+  - Flutter Analyze passed and all 50 Flutter tests passed.
+  - Android release APK build passed.
+  - Unsigned iOS Simulator build passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- CI run #400 (run ID 48240005049, head 8039e436e1962aac5c938edd448b6420108ecd17) succeeded after mobile session-lifecycle integration:
+  - Windows Python regression suite: 546 passed in 333.48 seconds.
+  - Phase 0 smoke tests: 16 passed, 0 failed.
+  - Flutter Analyze passed and all 50 Flutter tests passed.
+  - Android release APK build passed (67.1 MB).
+  - Unsigned iOS Simulator build passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- No Coturn server has been provisioned or started. No live TLS, public firewall, relay allocation, or separate-NAT acceptance test has been performed.
+
+## Remaining cross-network implementation
+
+1. Validate the desktop aiortc peer, failure cleanup, and strict ICE candidate parsing in the latest Windows CI; then add a real in-process aiortc DataChannel negotiation test.
+2. Implement and verify the cross-platform ephemeral-key handshake and AEAD-protected DataChannel framing, binding keys to desktop/mobile identities, session ID, and device ID.
+3. Define a strict command allowlist and route only AEAD-authenticated, role-authorized, explicitly approved actions to the existing desktop bridge. Keep all other DataChannel messages rejected.
+4. Add reconnect, ICE restart, revocation propagation, session timeout, and TURN credential refresh.
+5. Provision a public/self-hosted Coturn host, DNS, certificate, firewall and protected shared secret; verify real relay allocations.
+6. Run Windows desktop runtime tests and real mobile/desktop acceptance tests across separate NATs, including forced TURN relay.
+
+Current capability includes authenticated remote-session QR redemption, short-lived ICE configuration retrieval, Coturn deployment scaffolding, mobile WebRTC offerer transport, and a desktop aiortc peer attached to the authenticated signaling relay. Cross-network connectivity has not been proven in a real deployment, and remote command/control is NOT operational because the DataChannel application protocol remains disabled.
+
+- CI run #811 (run ID 48242329566, head 953d4ebfa1aee1d17f24f5b1ebc24c94abb2b084) succeeded after the mobile WebRTC peer/DataChannel transport: Windows regression tests and Phase 0 smoke tests passed, Flutter Analyze and all Flutter tests passed, Android APK build passed, and unsigned iOS Simulator build passed.
+- CI run #821 (run ID 48246963342, head 8632c5605519c3072540963dfb4247861892ca4f) completed successfully after desktop WebRTC peer integration: Windows dependency installation, Python security/reliability regression suite, Phase 0 smoke tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator build all passed. Release publishing was skipped as expected for a non-tag event.
+- Follow-up hardening now guarantees the desktop peer closes its local signaling attachment even when session authorization or peer-connection creation fails. ICE candidate parsing now requires a media-section reference and rejects unsupported component/protocol/port/type attributes. Added regression tests for both cleanup failure paths and candidate validation.
+- CI run #823 (run ID 48257125470) was queued for the cleanup and candidate-parser changes; additional cleanup tests were committed immediately afterward, so verify the newest branch-head CI before treating these follow-up changes as validated.
+
+- CI run #826 (run ID 48266367559, head ecfc970514a3c4bd455e914e3b5d2ed910ffc337) succeeded: Windows Python regression suite, Phase 0 smoke tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator build all passed. The real in-process aiortc DataChannel negotiation regression test is included in that run.
+
+- Follow-up key-schedule implementation is committed on the active branch: Python and Dart X25519/HKDF-SHA256 primitives plus cross-language fixed-vector tests. CI for these additions is pending; application DataChannel traffic remains disabled.
+
+## Latest remote-channel security hardening (2026-12-10)
+
+- Added the cross-platform AES-256-GCM frame codec in Python and Dart. Frames authenticate a version/direction/sequence header, enforce a 64 KiB plaintext ceiling, reject tampering and out-of-order/replayed frames, and use independent directional keys. Cross-language fixed-vector and negative tests are included.
+- Added signed X25519 handshake primitives in Python and Dart. The mobile hello is signed by the paired Ed25519 identity; the desktop response binds the full context and both ephemeral keys and is signed by the desktop identity pinned from the QR. Both sides derive the same two directional keys only after signature verification.
+- Desktop handshake replay protection now defaults to one bounded, thread-safe process-wide replay cache shared across peer instances. Callers may inject a dedicated cache for isolated tests.
+- Added a regression test proving that a signed client hello cannot be replayed through a second desktop handshake instance when the default cache is used.
+- CI run #842 passed on the previous branch head before this latest replay-cache hardening. The commits for the shared replay cache and its regression test have triggered a new CI run; their validation is pending.
+- Important limitation: the signed handshake and AEAD codecs are still primitives, not yet wired into the live mobile/desktop DataChannel. No encrypted finish confirmation has been exchanged. The DataChannel remains transport-only and all application command frames remain discarded. Do not describe the remote-control channel as secure or operational yet.
+
+## Next implementation task
+
+Integrate the signed handshake and AEAD finish exchange into the actual DataChannel lifecycle on both peers. The channel must remain unusable until client_finish and server_finish authenticate successfully. Re-check active session authorization/revocation before each handshake transition and each frame. After secure establishment, continue rejecting application commands until the separate command allowlist, role authorization, and explicit human-approval gate are implemented. Add in-process end-to-end tests for the complete encrypted handshake/finish exchange before enabling any application payload handling.
+
+## Live DataChannel handshake integration (2026-12-10)
+
+- Wired the desktop aiortc DataChannel to accept only a bounded signed `client_hello`, validate it against the paired mobile identity and active session context, and return the signed `server_hello`.
+- The desktop creates separate directional AES-GCM codecs only after the signed handshake verifies. It requires encrypted `client_finish`, sends encrypted `server_finish`, and waits for an encrypted `client_ack` before marking its side established. This final acknowledgement prevents the desktop from treating a merely transmitted server finish as proof that the mobile peer authenticated it.
+- Wired the mobile Flutter DataChannel to create/sign `client_hello` using its paired mobile identity, verify the pinned desktop `server_hello`, derive directional keys, and exchange encrypted `client_finish` / `server_finish` / `client_ack` confirmations. Mobile marks its side established only after validating `server_finish` and sending the encrypted acknowledgement.
+- Both peers re-check active session authorization around handshake transitions and authenticated frame processing. Unexpected/malformed protocol input fails closed and closes the DataChannel.
+- After finish succeeds, authenticated application frames are still discarded. No remote command, desktop bridge action, or other application payload is dispatched; command allowlist, role/RBAC checks, and explicit human approval remain separate prerequisites.
+- Added a real in-process aiortc regression intended to exercise signed hello verification, server signature verification, all three encrypted finish messages, and revocation re-check over SCTP. Latest CI must validate this integration before it is treated as complete.
+- Remaining validation: confirm Windows Python tests, Flutter analyzer/tests, Android build, and iOS simulator validation on the new branch head; then add Flutter-side lifecycle tests, handshake timeout/reconnect handling, and real device/TURN acceptance.
+
+- CI run #858 (run ID 48512759858, head 0a91c93fabbc1dd44136d50eeec7c710a52266e3) completed: Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation passed. Windows Python regression suite had 567 passed and one failure in the new live DataChannel handshake test.
+- Root cause from the Windows job log: the DataChannel handler read `handshake_id` from the `DesktopRemoteChannelHandshake` object, but the accepted identifier is returned by `accept_client_hello` as `DesktopHandshakeResult.handshake_id`. This caused the desktop handler to fail before sending encrypted `server_finish`; the test then timed out waiting for that frame.
+- Fixed by storing the verified result's handshake ID on the desktop peer and using that value for both encrypted finish and acknowledgement validation. Commit: `158cf939a768a4f345bb6069252b8caf5373c31f`. CI for this fix is pending; do not mark the handshake integration validated until the new Windows run passes.
+
+- CI run #860 (run ID 48549870480, head `b26f1ad25ca1fc8ffc5b53badc984cc5ad807d00`) confirmed the previous handshake-ID fix was incomplete: the desktop still referenced `self._channel_handshake.handshake_id` when constructing `server_finish` and validating `client_ack`. Windows Python tests: 567 passed, 1 failed; Flutter validation/Android build and unsigned iOS Simulator validation passed.
+- Corrected both remaining accesses to use the accepted result's stored `self._channel_handshake_id`. Commit: `3b73eadc2a1fae2289d5e8aa523857963cbcadc9`. New branch-head CI is required before marking the handshake test green.
+
+
+## DataChannel ordering and handshake timeout hardening (2026-12-11)
+
+- CI run #862 (run ID 48566599742, head `b1465b5c114c045e2085a41a92fa31dae5c9d12c`) completed successfully: Windows Python regression suite, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation all passed. GitHub Release was skipped as expected for a non-tag event.
+- Serialized desktop DataChannel message processing through a fair `asyncio.Lock`; concurrent callbacks can no longer overlap protocol state transitions or AEAD receive-sequence updates. Added an arrival-order/non-overlap regression test.
+- Added a bounded 15-second desktop handshake deadline. If the client does not complete the signed/encrypted finish and acknowledgement exchange, the DataChannel and signaling session fail closed. Added a timeout regression test.
+- Added the matching 15-second mobile handshake deadline. It is cancelled after successful server-finish verification/acknowledgement and during peer cleanup.
+- Commits: desktop serialization `10e4dff428238e3f67a54b75a0f59b7c4e0022fd`; serialization regression `2f77c82caacd2370e7b5c006a72cb7bf20d7cbca`; desktop timeout `6da2fd5073207b63ef3141c61e0d4a6baecaf419`; timeout regression `dc8c91ac88858633fa76a9a3922c9c566add99d6`; mobile timeout `42edb8955f2ff88bb8477ba204ff55752c07cba0`.
+- Validation for these new commits is pending the latest branch-head CI. Mobile message processing already uses a serialized Future queue; no duplicate queue implementation was added.
+- Remaining: add focused Flutter lifecycle/timeout regression coverage, verify the new desktop tests and mobile timeout in CI, then proceed to reconnect/ICE restart and real-device/TURN acceptance. Do not enable application commands; RBAC, explicit human approval, and command authorization remain prerequisites.
+
+
+## CI #868 and bounded disconnect recovery (2026-12-12)
+
+- CI run #868 (run ID 48734065998, head `f320a76d86a2fd4579d8c3f00194491dd93efbc5`) completed successfully. Windows Python security/reliability regression tests, Phase 0 smoke tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation passed. Release publishing was skipped as expected for a non-tag event.
+- Added bounded disconnect recovery cleanup on both peers. Mobile cancels the grace timer if the peer returns to Connected; if it remains Disconnected for 8 seconds, or enters Failed/Closed, it closes the peer and clears transport resources. Desktop uses the same 8-second grace period, cancels it on recovery, and closes the signaling attachment if the connection remains disconnected or becomes failed/closed.
+- Added desktop regression tests for timeout cleanup and successful recovery cancellation. A test-stub correction was committed after review.
+- Commits after the green CI: mobile recovery `08214d67207d86c8bc1a591090f12b1ca8c4e58c`; desktop recovery `7cde149cd42a19e0c637e0b9891647420be80d77`; desktop recovery tests `b7fbff55404ec5060dd0fb78726f37e0a84e5429`; test stub correction `f46f1a08741f52d08fbef4400ca79eb351a2ff2d`.
+- These changes provide bounded failure cleanup, not ICE restart or automatic reconnection. The signaling protocol currently accepts only the initial SDP offer; renegotiation/ICE restart needs a separately specified authenticated flow and replay-safe offer generation. Do not imply that reconnection is implemented.
+- Validation for the new disconnect-recovery commits is pending the latest branch-head CI. Remaining: add mobile lifecycle regression coverage, validate current Windows/Flutter/iOS/Android jobs, then design authenticated ICE restart/reconnect and proceed to real device/TURN acceptance.
+- Application commands remain disabled pending the separate command allowlist, workspace RBAC, verified human identity, and explicit human approval gates.
+
+
+## December 2026 completion execution (2026-12-12)
+
+- Added `DECEMBER_2026_COMPLETION_PLAN.md` with the 31 December release-candidate target, remote transport/security, identity/RBAC/scanner, and Sales & Marketing workstreams, acceptance gates, sequencing, and external dependencies.
+- CI run #872 (run ID 48961430754, head `72c3155edf7b410c6dc232eec9f47f269ac8b340`) completed successfully across Windows Python tests, Flutter validation, Android build, and unsigned iOS simulator validation.
+- Began the next mobile lifecycle testability task by extracting the transient-disconnect grace timer into a pure Dart `RemoteDisconnectRecovery` component. It is integrated into `MobileWebRtcPeer` and has focused tests for recovery cancellation, timeout, disposal, and invalid duration.
+- This lifecycle extraction and its tests are not yet CI-validated. The December plan is a target, not a claim that all milestones can be guaranteed; live provider credentials, Coturn infrastructure, Keycloak configuration, and real-device/network acceptance remain external dependencies.

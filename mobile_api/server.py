@@ -13,7 +13,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 from mobile_api.connection_manager import manager
@@ -26,6 +26,7 @@ from mobile_api.tls_config import TLSCertificateError, validate_tls_certificate
 from mobile_api.remote_sessions import RemoteSessionError, RemoteSessionStore
 from mobile_api.signaling import canonical_json
 from mobile_api.remote_signaling import create_remote_signaling_router
+from mobile_api.ice_config import IceConfigurationError, build_ice_server_config
 from agent.remote_identity import RemoteIdentityError, get_remote_identity_store
 
 logger = logging.getLogger("voiceassistant.mobile_api")
@@ -41,12 +42,73 @@ remote_identity_store = get_remote_identity_store()
 
 app = FastAPI(title="VoiceAssistant Mobile API", version="1.1")
 
-app.include_router(create_remote_signaling_router(
+remote_signaling_router = create_remote_signaling_router(
     session_store=remote_session_store,
     device_registry=mobile_devices,
     identity_store=remote_identity_store,
     rate_limiter=mobile_rate_limiter,
-))
+)
+app.include_router(remote_signaling_router)
+
+_desktop_webrtc_lock = threading.RLock()
+_desktop_webrtc_futures = {}
+
+
+def start_desktop_webrtc_peer(session_id: str, device_id: str) -> bool:
+    """Start the local WebRTC peer on the mobile API's own event loop."""
+    with _server_lock:
+        loop = _active_server_loop
+    if loop is None or loop.is_closed() or not loop.is_running():
+        return False
+    if not remote_session_store.authorize_desktop(
+        session_id=session_id, device_id=device_id, registry=mobile_devices,
+    ):
+        return False
+    with _desktop_webrtc_lock:
+        current = _desktop_webrtc_futures.get(session_id)
+        if current is not None and not current.done():
+            return True
+        from mobile_api.desktop_webrtc import run_desktop_webrtc_peer
+        future = asyncio.run_coroutine_threadsafe(
+            run_desktop_webrtc_peer(
+                session_id=session_id,
+                device_id=device_id,
+                attach_local_peer=remote_signaling_router.attach_local_desktop_peer,
+                session_store=remote_session_store,
+                device_registry=mobile_devices,
+                identity_store=remote_identity_store,
+            ),
+            loop,
+        )
+        _desktop_webrtc_futures[session_id] = future
+
+        def _completed(done_future):
+            with _desktop_webrtc_lock:
+                if _desktop_webrtc_futures.get(session_id) is done_future:
+                    _desktop_webrtc_futures.pop(session_id, None)
+            try:
+                done_future.result()
+            except concurrent.futures.CancelledError:
+                pass
+            except Exception:
+                logger.exception(
+                    "Desktop WebRTC peer terminated",
+                    extra={"event": "mobile.desktop_webrtc_terminated"},
+                )
+
+        import concurrent.futures
+        future.add_done_callback(_completed)
+    return True
+
+
+def stop_desktop_webrtc_peer(session_id: str) -> bool:
+    """Stop and release the local peer when its owner revokes the session."""
+    with _desktop_webrtc_lock:
+        future = _desktop_webrtc_futures.pop(session_id, None)
+    if future is None:
+        return False
+    return future.cancel()
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -236,6 +298,41 @@ async def revoke_remote_session(request: Request):
 async def remote_session_status(request: Request):
     _require_loopback(request)
     return remote_session_store.snapshot()
+
+
+@app.get("/remote/ice-servers")
+async def remote_ice_servers(request: Request, response: Response):
+    """Return STUN endpoints and short-lived TURN credentials to an active paired device."""
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Pragma"] = "no-cache"
+    _require_https_pairing_request(request)
+    session_id = request.headers.get("x-voiceassistant-session-id", "")
+    access_ticket = request.headers.get("x-voiceassistant-session-ticket", "")
+    device_id = request.headers.get("x-voiceassistant-device-id", "")
+    if not session_id or not access_ticket or not device_id:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=401, detail="A device-bound remote session is required")
+    if not remote_session_store.authenticate(
+        session_id=session_id,
+        device_id=device_id,
+        access_ticket=access_ticket,
+        registry=mobile_devices,
+    ):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=401, detail="Remote session is expired, revoked or unauthorized")
+    principal = mobile_devices.get_device_principal(device_id)
+    if not principal:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=401, detail="Paired device is no longer authorized")
+    decision = mobile_rate_limiter.consume(device_id, "remote_ice_config")
+    if not decision.allowed:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=429, detail="ICE configuration request rate limit exceeded")
+    try:
+        return build_ice_server_config(device_id)
+    except IceConfigurationError as error:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=503, detail="ICE service is not configured") from error
 
 
 @app.get("/pairing/pending")
