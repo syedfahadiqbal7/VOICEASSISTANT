@@ -713,7 +713,9 @@ def test_desktop_disconnected_connection_gets_bounded_recovery_grace(monkeypatch
         )
         peer._peer_connection = PeerConnection()
         peer._on_connection_state()
-        await asyncio.sleep(0)
+        recovery_task = peer._connection_recovery_task
+        assert recovery_task is not None
+        await recovery_task
         assert signaling.closed is True
         assert peer._closed is True
 
