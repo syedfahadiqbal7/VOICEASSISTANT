@@ -123,6 +123,7 @@ class DesktopWebRtcPeer:
         # cannot be advanced by overlapping message handlers.
         self._channel_message_lock = asyncio.Lock()
         self._channel_handshake_timeout_task = None
+        self._connection_recovery_task = None
 
     def _authorized(self) -> bool:
         return self.session_store.authorize_desktop(
@@ -386,11 +387,38 @@ class DesktopWebRtcPeer:
             asyncio.create_task(self.signaling_peer.close())
 
     def _on_connection_state(self) -> None:
-        if self._peer_connection is None:
+        if self._peer_connection is None or self._closed:
             return
-        if self._peer_connection.connectionState in {"failed", "closed"}:
+        state = self._peer_connection.connectionState
+        if state == "connected":
+            task = self._connection_recovery_task
+            self._connection_recovery_task = None
+            if task is not None:
+                task.cancel()
+            return
+        if state == "disconnected":
+            if self._connection_recovery_task is None:
+                self._connection_recovery_task = asyncio.create_task(
+                    self._expire_disconnected_connection(),
+                )
+            return
+        if state in {"failed", "closed"}:
             self._closed = True
             asyncio.create_task(self.signaling_peer.close())
+
+    async def _expire_disconnected_connection(self) -> None:
+        try:
+            await asyncio.sleep(8)
+            peer = self._peer_connection
+            if peer is not None and peer.connectionState == "disconnected" and not self._closed:
+                logger.warning("Desktop WebRTC connection did not recover within grace period")
+                self._closed = True
+                await self.signaling_peer.close()
+        except asyncio.CancelledError:
+            raise
+        finally:
+            if self._connection_recovery_task is asyncio.current_task():
+                self._connection_recovery_task = None
 
     async def _send_signed(self, message_type: str, payload: dict) -> None:
         if self._closed or not self._authorized():
@@ -416,6 +444,10 @@ class DesktopWebRtcPeer:
         if self._closed and self._peer_connection is None:
             return
         self._closed = True
+        recovery_task = self._connection_recovery_task
+        self._connection_recovery_task = None
+        if recovery_task is not None and recovery_task is not asyncio.current_task():
+            recovery_task.cancel()
         timeout_task = self._channel_handshake_timeout_task
         self._channel_handshake_timeout_task = None
         if timeout_task is not None and timeout_task is not asyncio.current_task():
