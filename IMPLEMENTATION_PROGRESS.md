@@ -192,3 +192,13 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - CI run #872 (run ID 48961430754, head `72c3155edf7b410c6dc232eec9f47f269ac8b340`) completed successfully across Windows Python tests, Flutter validation, Android build, and unsigned iOS simulator validation.
 - Began the next mobile lifecycle testability task by extracting the transient-disconnect grace timer into a pure Dart `RemoteDisconnectRecovery` component. It is integrated into `MobileWebRtcPeer` and has focused tests for recovery cancellation, timeout, disposal, and invalid duration.
 - This lifecycle extraction and its tests are not yet CI-validated. The December plan is a target, not a claim that all milestones can be guaranteed; live provider credentials, Coturn infrastructure, Keycloak configuration, and real-device/network acceptance remain external dependencies.
+
+
+## Sales & Marketing CRM foundation (2026-12-14)
+
+- Added a provider-neutral CRM persistence foundation in agent/sales_crm.py: companies, contacts, leads, workspace-scoped listing, and lead qualification updates.
+- CRM records are stored with the existing authenticated encryption and atomic-write mechanism; a cross-process OS file lock serializes reads/writes.
+- Every operation requires a workspace authorization callback and verified actor ID. Missing/failed authorization denies access. This is an enforcement seam, not a claim that the wider application already has a complete identity/RBAC service.
+- Duplicate company domains, contact email addresses, and Apollo/HubSpot external IDs are rejected within the workspace; the same identities may exist in separate workspaces.
+- Lead scores are deterministic and explainable: persisted factors carry their individual point contributions. No provider OAuth, Apollo discovery/enrichment, HubSpot sync, campaign execution, or user-facing CRM UI is included in this foundation.
+- Added focused tests for encryption, tenant isolation, cross-workspace relationship rejection, authorization fail-closed behavior, duplicate prevention, explainable scoring, validation, and corrupt-store handling. CI validation is pending.
