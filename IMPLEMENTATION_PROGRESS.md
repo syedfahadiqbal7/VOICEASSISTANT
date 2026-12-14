@@ -211,3 +211,11 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Added mocked contract/security tests for endpoint/header shape, pagination limits, redirect rejection, response bounds, HTTP/network errors, input validation, enrichment credit confirmation, and environment configuration.
 - This is a provider adapter boundary only. No Apollo credentials or live provider acceptance test were available; no CRM import job, background sync, or user-facing lead-discovery UI is claimed complete.
 - CI run #877 passed for the CRM foundation. Apollo adapter validation is pending the next branch-head CI.
+
+
+## Apollo API contract correction (2026-12-14)
+
+- CI run #878 (run ID 49220551782, head `d1aa2d51c015e56c09401e08ddc628f0d40a9da5`) passed: Windows Python regression tests, Flutter Analyze/tests, Android APK, and unsigned iOS Simulator build. Release publishing was skipped as expected for a non-tag run.
+- Official Apollo API documentation review found that People Search returns Apollo person IDs but not email/phone, and People Match accepts a search result's person ID. The previous adapter did not accept that ID and sent People Match identifying fields in the JSON body rather than query parameters.
+- Corrected People Match to accept `person_id` (mapped to Apollo's `id` query parameter), send identifying fields as query parameters, send `Cache-Control: no-cache`, and retain disabled personal-email/phone reveal defaults. Added focused regression tests.
+- This correction is committed separately and requires a new branch-head CI run. Live Apollo credentials and real provider acceptance remain unavailable; do not mark the live integration gate complete.

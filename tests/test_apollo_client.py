@@ -84,9 +84,13 @@ def test_enrichment_requires_explicit_credit_confirmation_and_hides_pii_reveal()
     with pytest.raises(ValueError, match="confirm_credit_spend"):
         client.enrich_person(email="person@example.com")
     client.enrich_person(email="person@example.com", confirm_credit_spend=True)
-    body = session.calls[0][1]["json"]
-    assert body["reveal_personal_emails"] is False
-    assert body["reveal_phone_number"] is False
+    args, kwargs = session.calls[0]
+    assert args == ("POST", "https://api.apollo.io/api/v1/people/match")
+    assert kwargs["params"]["email"] == "person@example.com"
+    assert kwargs["params"]["reveal_personal_emails"] == "false"
+    assert kwargs["params"]["reveal_phone_number"] == "false"
+    assert kwargs["json"] is None
+    assert kwargs["headers"]["cache-control"] == "no-cache"
 
 
 def test_company_enrichment_requires_confirmation_and_normalizes_domain():
@@ -159,3 +163,20 @@ def test_configuration_bounds_and_session_close():
     session = FakeSession()
     ApolloClient("secret-api-key", session=session).close()
     assert session.closed
+
+
+def test_person_enrichment_accepts_apollo_person_id_from_search_results():
+    session = FakeSession(FakeResponse({"person": {"id": "apollo-person-1"}}))
+    client = ApolloClient("secret-api-key", session=session)
+    client.enrich_person(person_id="apollo-person-1", confirm_credit_spend=True)
+    args, kwargs = session.calls[0]
+    assert args[0] == "POST"
+    assert args[1].endswith("/api/v1/people/match")
+    assert kwargs["params"]["id"] == "apollo-person-1"
+    assert kwargs["json"] is None
+
+
+def test_person_enrichment_rejects_missing_identity_even_with_credit_confirmation():
+    client = ApolloClient("secret-api-key", session=FakeSession())
+    with pytest.raises(ValueError, match="person_id"):
+        client.enrich_person(confirm_credit_spend=True)

@@ -124,6 +124,7 @@ class ApolloClient:
     def enrich_person(
         self,
         *,
+        person_id: str = "",
         email: str = "",
         linkedin_url: str = "",
         first_name: str = "",
@@ -132,25 +133,31 @@ class ApolloClient:
         domain: str = "",
         confirm_credit_spend: bool = False,
     ) -> dict[str, Any]:
-        """Explicitly enrich one person; Apollo may charge credits for this operation."""
+        """Enrich one person; Apollo may charge 1–9 credits when data is returned.
+
+        Apollo's People Match endpoint accepts identifying fields as query
+        parameters. A person ID returned by People Search is sufficient.
+        """
         if confirm_credit_spend is not True:
             raise ValueError("Person enrichment requires confirm_credit_spend=True")
-        body: dict[str, Any] = {
-            "reveal_personal_emails": False,
-            "reveal_phone_number": False,
+        params: dict[str, str] = {
+            "reveal_personal_emails": "false",
+            "reveal_phone_number": "false",
         }
+        if person_id:
+            params["id"] = _filter_text(person_id, "person_id")
         for key, value in (
             ("email", email), ("linkedin_url", linkedin_url),
             ("first_name", first_name), ("last_name", last_name),
             ("organization_name", organization_name),
         ):
             if value:
-                body[key] = _filter_text(value, key)
+                params[key] = _filter_text(value, key)
         if domain:
-            body["domain"] = _domain_list([domain])[0]
-        if not any(body.get(key) for key in ("email", "linkedin_url", "first_name")):
-            raise ValueError("Person enrichment requires email, LinkedIn URL, or first name")
-        return self._request("POST", _PEOPLE_MATCH_PATH, json_body=body)
+            params["domain"] = _domain_list([domain])[0]
+        if not any(params.get(key) for key in ("id", "email", "linkedin_url", "first_name")):
+            raise ValueError("Person enrichment requires person_id, email, LinkedIn URL, or first name")
+        return self._request("POST", _PEOPLE_MATCH_PATH, params=params)
 
     def enrich_company(
         self, *, domain: str, confirm_credit_spend: bool = False
@@ -178,6 +185,7 @@ class ApolloClient:
                     "x-api-key": self._api_key,
                     "accept": "application/json",
                     "content-type": "application/json",
+                    "cache-control": "no-cache",
                 },
                 json=dict(json_body) if json_body is not None else None,
                 params=dict(params) if params is not None else None,
