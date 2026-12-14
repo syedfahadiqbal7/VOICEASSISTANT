@@ -202,3 +202,12 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Duplicate company domains, contact email addresses, and Apollo/HubSpot external IDs are rejected within the workspace; the same identities may exist in separate workspaces.
 - Lead scores are deterministic and explainable: persisted factors carry their individual point contributions. No provider OAuth, Apollo discovery/enrichment, HubSpot sync, campaign execution, or user-facing CRM UI is included in this foundation.
 - Added focused tests for encryption, tenant isolation, cross-workspace relationship rejection, authorization fail-closed behavior, duplicate prevention, explainable scoring, validation, and corrupt-store handling. CI validation is pending.
+
+
+## Apollo lead-discovery and enrichment adapter (2026-12-14)
+
+- Added `agent/apollo_client.py` with fixed-host Apollo API-key authentication, bounded connect/read timeouts, redirects rejected, TLS verification enabled, streaming response-size limits, sanitized failures, and strict search filters/pagination.
+- Added explicit opt-in confirmation for credit-consuming person/company enrichment. Personal-email and phone reveal flags remain false; the adapter does not persist provider payloads or log credentials.
+- Added mocked contract/security tests for endpoint/header shape, pagination limits, redirect rejection, response bounds, HTTP/network errors, input validation, enrichment credit confirmation, and environment configuration.
+- This is a provider adapter boundary only. No Apollo credentials or live provider acceptance test were available; no CRM import job, background sync, or user-facing lead-discovery UI is claimed complete.
+- CI run #877 passed for the CRM foundation. Apollo adapter validation is pending the next branch-head CI.
