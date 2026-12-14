@@ -198,6 +198,11 @@ def test_unsupported_qualification_and_provider_fields_are_rejected(tmp_path, mo
             workspace_id="workspace-a", actor_id="actor-a",
             contact_id=contact["id"], qualification={"guess": True},
         )
+    with pytest.raises(ValueError, match="Qualification contains unsupported factors"):
+        store.create_lead(
+            workspace_id="workspace-a", actor_id="actor-a",
+            contact_id=contact["id"], qualification=[],
+        )
     with pytest.raises(ValueError, match="Apollo/HubSpot"):
         store.create_contact(
             workspace_id="workspace-a", actor_id="actor-a",

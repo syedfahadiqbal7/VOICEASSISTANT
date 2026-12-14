@@ -217,7 +217,7 @@ class SalesCrmStore:
         if status not in _LEAD_STATUSES:
             raise ValueError("Lead status is unsupported")
         external = self._external_ids(external_ids)
-        qualification = _validate_qualification(qualification or {})
+        qualification = _validate_qualification({} if qualification is None else qualification)
         with self._guard():
             document = self._read_unlocked()
             contact = document["contacts"].get(contact_id)
