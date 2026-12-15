@@ -180,3 +180,46 @@ def test_session_close():
     session = FakeSession()
     HubSpotClient("token", session=session).close()
     assert session.closed
+
+
+def test_contact_company_association_labels_use_fixed_v4_endpoint():
+    session = FakeSession(FakeResponse({"results": [
+        {"category": "HUBSPOT_DEFINED", "typeId": 1, "label": None},
+    ]}))
+    result = HubSpotClient("token", session=session).contact_company_association_types()
+    assert result[0]["typeId"] == 1
+    assert session.calls[0][0] == (
+        "GET", "https://api.hubapi.com/crm/v4/associations/contacts/companies/labels",
+    )
+
+
+def test_contact_company_association_requires_explicit_approval_and_valid_ids():
+    session = FakeSession(FakeResponse({"fromObjectId": "123", "toObjectId": "456"}))
+    client = HubSpotClient("token", session=session)
+    with pytest.raises(ValueError, match="confirm_write"):
+        client.associate_contact_company(
+            contact_id="123", company_id="456", association_type_id=1,
+        )
+    with pytest.raises(ValueError):
+        client.associate_contact_company(
+            contact_id="../bad", company_id="456", association_type_id=1,
+            confirm_write=True,
+        )
+    with pytest.raises(ValueError):
+        client.associate_contact_company(
+            contact_id="123", company_id="456", association_type_id=0,
+            confirm_write=True,
+        )
+    assert session.calls == []
+    client.associate_contact_company(
+        contact_id="123", company_id="456", association_type_id=1,
+        confirm_write=True,
+    )
+    args, kwargs = session.calls[0]
+    assert args == (
+        "PUT",
+        "https://api.hubapi.com/crm/v4/objects/contacts/123/associations/companies/456",
+    )
+    assert kwargs["json"] == [{
+        "associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 1,
+    }]
