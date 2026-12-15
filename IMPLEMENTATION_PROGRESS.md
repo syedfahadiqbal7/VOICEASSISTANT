@@ -278,3 +278,9 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Added tests for revocation request shape, response cleanup, workspace-scoped disconnect, and retention of local credentials when provider revocation fails.
 - Implementation and tests are committed after CI #909 and require a new branch-head CI run. No live HubSpot portal/app credentials were available; provider acceptance remains unverified.
 - Operational limitation: the credential-store lock is local-filesystem coordination, not a distributed lock. The network revocation request occurs while that lock is held to serialize disconnect against refresh; this may delay other credential-store operations sharing the same file. A distributed credential/refresh coordinator remains outstanding.
+
+## Mobile disconnect-recovery lifecycle regression coverage (2026-12-15)
+
+- CI run #912 (run ID 49501773631, head `cb2ddbe5ac4d0d353adb0eb8c640483436632801`) completed successfully: Windows Python regression tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation all passed. Release publishing was skipped as expected for a non-tag event.
+- Added a focused Flutter regression verifying that a recovered peer can later enter a new disconnect grace window, alongside cancellation, single-expiry, permanent disposal, and invalid-duration coverage.
+- The expanded mobile lifecycle test suite is committed for the next branch-head CI run; its validation is pending. This tests the extracted disconnect-recovery policy, not a live WebRTC device/network reconnect.

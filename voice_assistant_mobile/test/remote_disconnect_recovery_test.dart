@@ -39,6 +39,25 @@ void main() {
       recovery.dispose();
     });
 
+    test('starts a fresh grace window after a successful recovery', () async {
+      var expirations = 0;
+      final recovery = RemoteDisconnectRecovery(
+        gracePeriod: const Duration(milliseconds: 35),
+        onExpired: () => expirations++,
+      );
+
+      recovery.onDisconnected();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      recovery.onConnected();
+      await Future<void>.delayed(const Duration(milliseconds: 35));
+      expect(expirations, 0);
+
+      recovery.onDisconnected();
+      await Future<void>.delayed(const Duration(milliseconds: 45));
+      expect(expirations, 1);
+      recovery.dispose();
+    });
+
     test('dispose cancels a pending callback permanently', () async {
       var expirations = 0;
       final recovery = RemoteDisconnectRecovery(
@@ -47,6 +66,7 @@ void main() {
       );
 
       recovery.onDisconnected();
+      recovery.dispose();
       recovery.dispose();
       await Future<void>.delayed(const Duration(milliseconds: 40));
       recovery.onDisconnected();
