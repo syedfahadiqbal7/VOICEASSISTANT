@@ -28,6 +28,7 @@ from mobile_api.signaling import canonical_json
 from mobile_api.remote_signaling import create_remote_signaling_router
 from mobile_api.ice_config import IceConfigurationError, build_ice_server_config
 from agent.remote_identity import RemoteIdentityError, get_remote_identity_store
+from mobile_api.human_auth import actor_response, authenticate_human_request
 
 logger = logging.getLogger("voiceassistant.mobile_api")
 _server_lock = threading.Lock()
@@ -131,6 +132,16 @@ async def root():
 @app.get("/health")
 async def health():
     return {"ok": True, "clients": manager.connection_count()}
+
+@app.get("/identity/me")
+async def get_human_identity(request: Request):
+    """Return the cryptographically verified human identity for a Bearer token.
+
+    This endpoint deliberately returns no workspace, role, or permission claims.
+    Those are application authorization data and must be resolved independently.
+    """
+    actor = authenticate_human_request(request)
+    return {"authenticated": True, "actor": actor_response(actor)}
 
 
 def _is_loopback_request(request: Request) -> bool:

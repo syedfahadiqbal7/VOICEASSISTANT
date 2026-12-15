@@ -308,3 +308,14 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Added contract/security tests for valid tokens, invalid signatures, algorithm confusion, issuer/audience/expiry/not-before/issued-at failures, key rotation, duplicate keys, malformed JWKS, weak keys, and invalid configuration. Added the suite to Windows CI.
 - This is an identity-verification primitive only. It is not yet wired to Keycloak deployment/configuration, workspace membership/RBAC, approval records, scanner admission, or admin UI. Live issuer/JWKS acceptance remains blocked until owner-provided Keycloak configuration is available.
 - Branch-head CI is pending; do not mark this milestone validated until Windows Python, Flutter Analyze/tests, Android, and iOS Simulator jobs pass.
+
+
+## Human Bearer authentication API boundary (2026-12-15)
+
+- Added a separate human Bearer-token authentication dependency in `mobile_api/human_auth.py`; it is intentionally independent from paired mobile-device credentials and remote-session tickets.
+- OIDC issuer, audience, and same-origin JWKS URI are read from protected environment configuration. Missing or invalid configuration returns HTTP 503; malformed, invalid, expired, or unverifiable Bearer tokens return a normalized HTTP 401 with a Bearer challenge.
+- Added `GET /identity/me` as the first API route using the verifier. It returns only the verified issuer, subject, verified email, and display name. Token-supplied workspace, roles, groups, permissions, and approval claims are not returned or trusted.
+- Added focused tests for missing/malformed/oversized Bearer headers, missing/invalid OIDC configuration, verified actor projection, and normalized token rejection. Added the tests to Windows CI.
+- This is an authenticated identity endpoint, not a login/session implementation. Authorization-code login, state/nonce/PKCE callback validation, encrypted refresh-token storage, logout/revocation, workspace membership, RBAC, approval records, and scanner admission remain separate milestones. Existing mobile routes and WebSocket authentication are unchanged.
+- CI #917 (run ID 49564057706, head `b721d8cb0810ae3116e4ecf82964c9a009f6eecf`) completed with Windows Python tests passing. Flutter Analyze and all 66 Flutter tests passed. Android APK packaging failed while Maven Central returned HTTP 429 for Kotlin artifacts; the iOS job was cancelled after the workflow failure. Treat the OIDC verifier as Python-validated, but the full cross-platform CI gate remains open.
+- Human Bearer API integration and its new tests are committed for branch-head validation; do not mark this milestone complete until the new Windows test suite and the full mobile CI jobs pass.
