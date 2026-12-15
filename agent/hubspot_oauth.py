@@ -252,7 +252,7 @@ class HubSpotCredentialStore:
     ) -> str:
         self._authorize(workspace_id, actor_id, "crm.hubspot.connect")
         state = secrets.token_urlsafe(32)
-        with self._lock:
+        with self._guard():
             doc = self._read()
             now = datetime.now(timezone.utc)
             doc["pending"] = {
@@ -274,7 +274,7 @@ class HubSpotCredentialStore:
         self._authorize(workspace_id, actor_id, "crm.hubspot.connect")
         if not isinstance(state, str) or len(state) > 128:
             raise HubSpotOAuthError("OAuth state is invalid or expired")
-        with self._lock:
+        with self._guard():
             doc = self._read()
             pending = doc["pending"].pop(state, None)
             self._write(doc)
@@ -285,7 +285,7 @@ class HubSpotCredentialStore:
             raise HubSpotOAuthError("OAuth state is invalid, expired, or does not match this workspace")
         tokens = oauth.exchange_code(code)
         self._authorize(workspace_id, actor_id, "crm.hubspot.connect")
-        with self._lock:
+        with self._guard():
             doc = self._read()
             doc["workspaces"][workspace_id] = tokens
             self._write(doc)
@@ -298,7 +298,7 @@ class HubSpotCredentialStore:
         self._authorize(workspace_id, actor_id, "crm.hubspot.read")
         if type(refresh_margin_seconds) is not int or not 0 <= refresh_margin_seconds <= 600:
             raise ValueError("Refresh margin must be between 0 and 600 seconds")
-        with self._lock:
+        with self._guard():
             doc = self._read()
             tokens = doc["workspaces"].get(workspace_id)
             if not isinstance(tokens, dict):
@@ -314,7 +314,7 @@ class HubSpotCredentialStore:
 
     def disconnect(self, *, workspace_id: str, actor_id: str) -> None:
         self._authorize(workspace_id, actor_id, "crm.hubspot.disconnect")
-        with self._lock:
+        with self._guard():
             doc = self._read()
             doc["workspaces"].pop(workspace_id, None)
             self._write(doc)
