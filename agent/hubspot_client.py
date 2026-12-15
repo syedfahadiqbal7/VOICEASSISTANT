@@ -120,12 +120,40 @@ class HubSpotClient:
         return self._request("PATCH", _COMPANIES + "/" + identifier,
                              json_body={"properties": validated})
 
+    def contact_company_association_types(self) -> list[dict[str, Any]]:
+        """Return HubSpot-defined contact-to-company association labels."""
+        payload = self._request("GET", "/crm/v4/associations/contacts/companies/labels")
+        results = payload.get("results", [])
+        if not isinstance(results, list) or len(results) > 100:
+            raise HubSpotApiError("HubSpot returned invalid contact-company association types")
+        if any(not isinstance(item, dict) for item in results):
+            raise HubSpotApiError("HubSpot returned an invalid association type")
+        return results
+
+    def associate_contact_company(
+        self, *, contact_id: str, company_id: str, association_type_id: int,
+        confirm_write: bool = False,
+    ) -> dict[str, Any]:
+        _require_write_confirmation(confirm_write)
+        contact = _object_id(contact_id)
+        company = _object_id(company_id)
+        if type(association_type_id) is not int or not 1 <= association_type_id <= 2_147_483_647:
+            raise ValueError("HubSpot association type ID is invalid")
+        return self._request(
+            "PUT",
+            f"/crm/v4/objects/contacts/{contact}/associations/companies/{company}",
+            json_body=[{
+                "associationCategory": "HUBSPOT_DEFINED",
+                "associationTypeId": association_type_id,
+            }],
+        )
+
     def close(self) -> None:
         self._session.close()
 
     def _request(
         self, method: str, path: str, *,
-        json_body: Optional[Mapping[str, Any]] = None,
+        json_body: Any = None,
     ) -> dict[str, Any]:
         # path is a module constant plus a validated object ID; no caller URL is accepted.
         try:
@@ -136,7 +164,7 @@ class HubSpotClient:
                     "accept": "application/json",
                     "content-type": "application/json",
                 },
-                json=dict(json_body) if json_body is not None else None,
+                json=json_body,
                 timeout=self._timeout,
                 allow_redirects=False,
                 stream=True,
