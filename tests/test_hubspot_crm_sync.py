@@ -189,3 +189,22 @@ def test_missing_email_skips_contact_and_missing_company_domain_skips_company():
     result = service.sync_workspace(workspace_id="w1", actor_id="a1")
     assert result["skipped_missing_identity"] == 2
     assert not any(call[0].startswith("search_") for call in client.calls)
+
+
+def test_sync_preview_has_per_run_record_bounds():
+    crm = FakeCrm()
+    crm.companies = [
+        {"id": f"co-{i}", "name": f"Company {i}", "domain": f"company{i}.example"}
+        for i in range(101)
+    ]
+    crm.contacts = [
+        {"id": f"person-{i}", "email": f"person{i}@example.com"}
+        for i in range(251)
+    ]
+    client = FakeClient()
+    service, _, _ = _service(client, crm=crm)
+    result = service.sync_workspace(workspace_id="w1", actor_id="a1")
+    assert result["companies_deferred"] == 1
+    assert result["contacts_deferred"] == 1
+    assert sum(call[0] == "search_company" for call in client.calls) == 100
+    assert sum(call[0] == "search_contact" for call in client.calls) == 250
