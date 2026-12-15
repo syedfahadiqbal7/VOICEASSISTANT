@@ -229,3 +229,13 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Added focused tests for sanitized preview, no enrichment without approval, bounded/validated selections, fresh-search ID validation, successful company/contact/lead creation, missing-email skips, and authorization before provider calls.
 - Added the new tests to Windows CI. Validation is pending on the branch-head run.
 - Current limitations: no UI, OAuth, background queue, automatic retry, HubSpot sync, or live Apollo provider acceptance. The importer is an application service foundation; callers must supply the existing trusted workspace actor and authorization-backed CRM store.
+
+## HubSpot CRM API adapter foundation (2026-12-15)
+
+- Added `agent/hubspot_client.py` using the fixed `https://api.hubapi.com` origin and bearer-token authentication. OAuth token issuance/storage is intentionally kept outside the API adapter so a later workspace credential service can supply the correct tenant token.
+- Added contact lookup by normalized email and company lookup by normalized domain using HubSpot CRM v3 search endpoints.
+- Added contact/company create and update methods. Every write requires explicit `confirm_write=True`; property names are allowlisted, scalar values are bounded, and object IDs are validated before URL construction.
+- HTTP handling rejects redirects, verifies TLS, bounds response size/time, closes responses, sanitizes errors, and exposes bounded Retry-After metadata for 429 handling. No access token is persisted or logged by this client.
+- Added `tests/test_hubspot_client.py` for API request contracts, validation, explicit write confirmation, redirect/network/HTTP handling, response bounds, and secret non-disclosure; added it to Windows CI.
+- CI validation is pending on the latest branch-head run. No live HubSpot credentials, OAuth install flow, token vault, associations, webhooks, bidirectional sync, or HubSpot acceptance test are included yet.
+- OAuth follow-up must use HubSpot's current date-versioned OAuth endpoints rather than the legacy v1 token API; token exchange/refresh and workspace-scoped encrypted persistence remain the next separate milestone.
