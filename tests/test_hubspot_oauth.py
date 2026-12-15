@@ -65,6 +65,7 @@ def _oauth(session=None):
 
 
 def _store(path, monkeypatch, grants=None):
+    path = path / "credentials.json" if path.is_dir() else path
     monkeypatch.setenv(
         "VOICEASSISTANT_DATA_KEY",
         base64.urlsafe_b64encode(b"H" * 32).decode("ascii"),
@@ -273,7 +274,7 @@ def test_expired_access_token_refreshes_and_persists_rotated_refresh_token(tmp_p
     )
     assert refreshed["access_token"] == "refreshed-access-token-123"
     assert refreshed["refresh_token"] == "rotated-refresh-token-123"
-    assert refresh_session.calls[0][1]["data"]["refresh_token"] == "refresh-token-123"
+    assert refresh_session.calls[0][1]["data"]["refresh_token"] == "refresh-token-123456"
 
 
 def test_corrupt_encrypted_store_fails_closed(tmp_path, monkeypatch):
