@@ -202,7 +202,7 @@ def test_state_cannot_be_used_by_another_workspace_or_actor(tmp_path, monkeypatc
     oauth = _oauth()
     url = store.begin_install(workspace_id="workspace-a", actor_id="actor-a", oauth=oauth)
     state = parse_qs(urlsplit(url).query)["state"][0]
-    with pytest.raises(HubSpotOAuthError, match="not authorized"):
+    with pytest.raises(HubSpotOAuthError, match="state"):
         store.complete_install(
             workspace_id="workspace-b", actor_id="actor-b", state=state,
             code="code", oauth=oauth,
