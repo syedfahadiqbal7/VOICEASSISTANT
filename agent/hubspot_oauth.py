@@ -30,7 +30,7 @@ _TOKEN_URL = _OAUTH_ROOT + "/token"
 _MAX_RESPONSE_BYTES = 64 * 1024
 _TIMEOUT = (3.05, 15.0)
 _WORKSPACE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_TOKEN_RE = re.compile(r"^[^\\s\\x00-\\x1f\\x7f]{8,8192}$")
+_TOKEN_RE = re.compile(r"^[^\s\x00-\x1f\x7f]{8,8192}$")
 _SCOPE_RE = re.compile(r"^[a-z][a-z0-9_:.]{0,127}$")
 
 
@@ -195,7 +195,7 @@ class HubSpotCredentialStore:
             with lock_path.open("a+b") as handle:
                 handle.seek(0, os.SEEK_END)
                 if handle.tell() == 0:
-                    handle.write(b"\\0")
+                    handle.write(b"\0")
                     handle.flush()
                 handle.seek(0)
                 acquired = False
