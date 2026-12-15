@@ -222,13 +222,15 @@ def test_authorization_is_mandatory_for_every_credential_operation(tmp_path, mon
     with pytest.raises(HubSpotOAuthError, match="not authorized"):
         store.get_valid_tokens(workspace_id="workspace-a", actor_id="actor-a", oauth=oauth)
     with pytest.raises(HubSpotOAuthError, match="not authorized"):
-        store.disconnect(workspace_id="workspace-a", actor_id="actor-a")
+        store.disconnect(workspace_id="workspace-a", actor_id="actor-a", oauth=oauth)
 
 
 def test_workspace_tokens_are_isolated_and_disconnect_is_scoped(tmp_path, monkeypatch):
     store = _store(tmp_path / "credentials.json", monkeypatch)
-    oauth_a = _oauth(FakeSession([FakeResponse(_tokens(access="workspace-a-access-123"))]))
-    oauth_b = _oauth(FakeSession([FakeResponse(_tokens(access="workspace-b-access-123"))]))
+    session_a = FakeSession([FakeResponse(_tokens(access="workspace-a-access-123")), FakeResponse({})])
+    session_b = FakeSession([FakeResponse(_tokens(access="workspace-b-access-123")), FakeResponse({})])
+    oauth_a = _oauth(session_a)
+    oauth_b = _oauth(session_b)
     for workspace, actor, oauth in (
         ("workspace-a", "actor-a", oauth_a),
         ("workspace-b", "actor-b", oauth_b),
@@ -245,7 +247,10 @@ def test_workspace_tokens_are_isolated_and_disconnect_is_scoped(tmp_path, monkey
     assert store.get_valid_tokens(
         workspace_id="workspace-b", actor_id="actor-b", oauth=oauth_b,
     )["access_token"] == "workspace-b-access-123"
-    store.disconnect(workspace_id="workspace-a", actor_id="actor-a")
+    store.disconnect(workspace_id="workspace-a", actor_id="actor-a", oauth=oauth_a)
+    assert session_a.calls[-1][0] == ("https://api.hubapi.com/oauth/2026-03/token/revoke",)
+    assert session_a.calls[-1][1]["data"]["token"] == "refresh-token-123456"
+    assert session_a.calls[-1][1]["data"]["token_type_hint"] == "refresh_token"
     with pytest.raises(HubSpotOAuthError, match="no connected"):
         store.get_valid_tokens(workspace_id="workspace-a", actor_id="actor-a", oauth=oauth_a)
     assert store.get_valid_tokens(
@@ -284,3 +289,45 @@ def test_corrupt_encrypted_store_fails_closed(tmp_path, monkeypatch):
     path.write_bytes(b"VAENC2-corrupt")
     with pytest.raises(Exception):
         store.get_valid_tokens(workspace_id="workspace-a", actor_id="actor-a", oauth=_oauth())
+
+
+def test_revoke_uses_date_versioned_endpoint_form_body_and_closes_response():
+    response = FakeResponse({})
+    session = FakeSession([response])
+    oauth = _oauth(session)
+    oauth.revoke("refresh-token-123456")
+    args, kwargs = session.calls[0]
+    assert args == ("https://api.hubapi.com/oauth/2026-03/token/revoke",)
+    assert kwargs["data"] == {
+        "client_id": "client-id",
+        "client_secret": "client-secret",
+        "token": "refresh-token-123456",
+        "token_type_hint": "refresh_token",
+    }
+    assert kwargs["headers"]["content-type"] == "application/x-www-form-urlencoded"
+    assert kwargs["allow_redirects"] is False
+    assert kwargs["verify"] is True
+    assert response.closed
+
+
+def test_revoke_failure_is_sanitized_and_does_not_delete_local_credentials(tmp_path, monkeypatch):
+    store = _store(tmp_path / "credentials.json", monkeypatch)
+    install_oauth = _oauth()
+    url = store.begin_install(workspace_id="workspace-a", actor_id="actor-a", oauth=install_oauth)
+    state = parse_qs(urlsplit(url).query)["state"][0]
+    store.complete_install(
+        workspace_id="workspace-a", actor_id="actor-a", state=state,
+        code="one-time-code", oauth=install_oauth,
+    )
+    revoke_session = FakeSession([FakeResponse({}, status=503)])
+    revoke_oauth = _oauth(revoke_session)
+    with pytest.raises(HubSpotOAuthError, match="HTTP 503"):
+        store.disconnect(
+            workspace_id="workspace-a", actor_id="actor-a", oauth=revoke_oauth,
+        )
+    assert store.get_valid_tokens(
+        workspace_id="workspace-a", actor_id="actor-a", oauth=install_oauth,
+    )["access_token"] == "access-token-123456"
+    assert revoke_session.calls[0][0] == (
+        "https://api.hubapi.com/oauth/2026-03/token/revoke",
+    )
