@@ -58,3 +58,10 @@ Required automated evidence:
 - real in-process aiortc negotiation where the runtime supports ICE restart.
 
 Required deployment evidence remains separate: mobile and desktop on independent networks, TURN forced, credential refresh, session expiry/revocation, and real-device acceptance. CI unit tests alone do not prove NAT traversal or live relay operation.
+
+
+## Verified runtime compatibility (2026-12-15)
+
+The pinned Flutter dependency (`flutter_webrtc ^1.7.0`) documents `RTCPeerConnection.restartIce()`; its 1.7.0 release notes are available at https://pub.dev/packages/flutter_webrtc/changelog. The pinned desktop dependency (`aiortc==1.17.2`) does not expose `restartIce()` or an ICE-restart option on `createOffer()`. In the tagged implementation, ICE gathering occurs only while the gatherer is new, and the transport start operation is one-shot. Sources: https://github.com/aiortc/aiortc/blob/1.17.2/src/aiortc/rtcpeerconnection.py and https://github.com/aiortc/aiortc/blob/1.17.2/src/aiortc/rtcicetransport.py.
+
+**Implementation gate:** generation-bound signaling must not be enabled until the desktop runtime can demonstrably restart the existing ICE transport. Do not mutate private aiortc internals, reuse old SDP credentials, or replace the peer connection while representing that as an ICE restart. Evaluate a maintained runtime with explicit restart support or a reviewed upstream implementation, and require a real in-process two-peer restart regression before proceeding. The current bounded disconnect cleanup remains the safe behavior.
