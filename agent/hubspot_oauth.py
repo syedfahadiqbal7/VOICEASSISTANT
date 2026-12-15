@@ -171,6 +171,44 @@ class HubSpotOAuthClient:
         finally:
             response.close()
 
+    def revoke(self, refresh_token: str) -> None:
+        """Revoke a refresh token using HubSpot's date-versioned endpoint."""
+        if not isinstance(refresh_token, str) or not _TOKEN_RE.fullmatch(refresh_token):
+            raise ValueError("HubSpot refresh token is invalid")
+        response = None
+        try:
+            response = self._session.post(
+                _OAUTH_ROOT + "/token/revoke",
+                data={
+                    "client_id": self.client_id,
+                    "client_secret": self._client_secret,
+                    "token": refresh_token,
+                    "token_type_hint": "refresh_token",
+                },
+                headers={"accept": "application/json", "content-type": "application/x-www-form-urlencoded"},
+                timeout=self._timeout,
+                allow_redirects=False,
+                stream=True,
+                verify=True,
+            )
+        except requests.RequestException:
+            raise HubSpotOAuthError("HubSpot OAuth revocation request failed; check connectivity and app configuration") from None
+        try:
+            if 300 <= response.status_code < 400:
+                raise HubSpotOAuthError("HubSpot OAuth revocation redirect was rejected")
+            if response.status_code >= 400:
+                raise HubSpotOAuthError(
+                    f"HubSpot OAuth revocation failed with HTTP {response.status_code}"
+                )
+            total = 0
+            for chunk in response.iter_content(chunk_size=8192):
+                if chunk:
+                    total += len(chunk)
+                    if total > self._max_response_bytes:
+                        raise HubSpotOAuthError("HubSpot OAuth revocation response exceeded the configured size limit")
+        finally:
+            response.close()
+
     def close(self) -> None:
         self._session.close()
 
@@ -312,10 +350,32 @@ class HubSpotCredentialStore:
             self._write(doc)
             return dict(refreshed)
 
-    def disconnect(self, *, workspace_id: str, actor_id: str) -> None:
+    def disconnect(
+        self, *, workspace_id: str, actor_id: str, oauth: HubSpotOAuthClient,
+    ) -> None:
+        """Revoke the remote refresh token before deleting local credentials.
+
+        If remote revocation fails, encrypted local credentials are retained so
+        the caller can retry; a failed disconnect never silently degrades to a
+        local-only token deletion.
+        """
         self._authorize(workspace_id, actor_id, "crm.hubspot.disconnect")
         with self._guard():
             doc = self._read()
+            tokens = doc["workspaces"].get(workspace_id)
+            if not isinstance(tokens, dict):
+                return
+            refresh_token = tokens.get("refresh_token")
+            if not isinstance(refresh_token, str) or not _TOKEN_RE.fullmatch(refresh_token):
+                raise HubSpotOAuthError("Stored HubSpot refresh token is invalid")
+            oauth.revoke(refresh_token)
+            self._authorize(workspace_id, actor_id, "crm.hubspot.disconnect")
+            # Re-read under the same cross-process lock before removing the
+            # workspace record, so no concurrent refresh can be overwritten.
+            doc = self._read()
+            current = doc["workspaces"].get(workspace_id)
+            if not isinstance(current, dict) or current.get("refresh_token") != refresh_token:
+                raise HubSpotOAuthError("HubSpot credentials changed during disconnect; retry the operation")
             doc["workspaces"].pop(workspace_id, None)
             self._write(doc)
 
