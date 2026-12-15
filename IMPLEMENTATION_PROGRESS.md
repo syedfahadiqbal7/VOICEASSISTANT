@@ -219,3 +219,13 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Official Apollo API documentation review found that People Search returns Apollo person IDs but not email/phone, and People Match accepts a search result's person ID. The previous adapter did not accept that ID and sent People Match identifying fields in the JSON body rather than query parameters.
 - Corrected People Match to accept `person_id` (mapped to Apollo's `id` query parameter), send identifying fields as query parameters, send `Cache-Control: no-cache`, and retain disabled personal-email/phone reveal defaults. Added focused regression tests.
 - This correction is committed separately and requires a new branch-head CI run. Live Apollo credentials and real provider acceptance remain unavailable; do not mark the live integration gate complete.
+
+## Bounded Apollo-to-CRM import workflow (2026-12-15)
+
+- Added a public fail-closed CRM authorization check so integrations can verify workspace permission before making provider calls.
+- Added `agent/apollo_crm_import.py`: discovery preview returns only a small sanitized set of fields and does not persist raw Apollo search payloads; preview authorization is checked before Apollo is contacted.
+- Import requires explicit credit-spend confirmation, accepts at most 10 unique person IDs, performs a fresh authorized search and verifies every selected ID is still present before any enrichment call.
+- Enrichment is performed only for selected IDs. Contacts are created only when Apollo returns a syntactically valid email; organization/company association is made only when a new company record is safely created. Duplicate CRM records are counted and skipped.
+- Added focused tests for sanitized preview, no enrichment without approval, bounded/validated selections, fresh-search ID validation, successful company/contact/lead creation, missing-email skips, and authorization before provider calls.
+- Added the new tests to Windows CI. Validation is pending on the branch-head run.
+- Current limitations: no UI, OAuth, background queue, automatic retry, HubSpot sync, or live Apollo provider acceptance. The importer is an application service foundation; callers must supply the existing trusted workspace actor and authorization-backed CRM store.
