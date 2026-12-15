@@ -254,3 +254,16 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 
 - CI run #898 (run ID 49485088611, head `8eb147b6950da5a99ed55ce7aa8ec4bfda5d56e9`) completed with Windows Python regression tests at 640 passed / 2 failed; Flutter Analyze/tests, Android APK, and unsigned iOS Simulator build all passed. Both failures were isolated to the new OAuth tests: one test passed a directory rather than a credential-file path on Windows, and another expected a truncated fixture refresh token.
 - Corrected the test helper to normalize directory paths to a credential filename and corrected the refresh-token assertion to match the actual fixture value. Commit: `c72cb32f2916d324b577fd46803f2bda85a90e4f`. New branch-head CI is required; do not mark OAuth tests validated until it passes.
+
+
+## HubSpot workspace CRM synchronization foundation (2026-12-15)
+
+- CI run #900 (run ID 49488839098, head `3e97b4e47f9194e3e723878eed4bcff53656b8b4`) passed: Windows Python regression suite, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation. This validates the prior OAuth corrections; it does not validate the newer sync commits below.
+- Added `agent/hubspot_crm_sync.py` to push workspace-scoped local CRM companies and contacts into the connected HubSpot portal.
+- Sync checks `crm.hubspot.sync` authorization before retrieving credentials or contacting HubSpot. OAuth tokens are obtained from the encrypted workspace credential store; the sync service does not persist or log them.
+- Default execution is read-only preview. Create/update/association operations require `confirm_write=True`. Each invocation is bounded to 100 companies and 250 contacts; deferred records are counted for a later run.
+- Companies are matched by normalized domain and contacts by normalized email. More than one match, or a malformed remote ID, is treated as ambiguous and skipped; no automatic duplicate selection or guessed relationship is made.
+- Contact-company association uses HubSpot CRM Associations v4: the service reads the portal's association labels and only uses the single HubSpot-defined unlabeled association type. It fails closed if that type is missing or ambiguous.
+- Added client and service tests for association API request shape, explicit write approval, read-only preview, create/update, duplicate ambiguity, workspace authorization ordering, invalid association metadata, missing identities, resource cleanup, and per-run bounds. Added the suite to Windows CI.
+- New sync implementation commits are pending CI validation. No live HubSpot app credentials or portal were available, so provider acceptance is not claimed.
+- This is a one-way local-CRM-to-HubSpot push foundation, not bidirectional sync. Remote object IDs are resolved by provider search on each run rather than persisted locally. Partial provider writes are not transactional; retries are designed to re-resolve by email/domain. OAuth revocation, webhook signature verification, distributed refresh locking, verified application RBAC/UI wiring, retry queue/backoff, conflict-resolution policy, and live provider acceptance remain outstanding.
