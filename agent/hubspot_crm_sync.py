@@ -14,6 +14,8 @@ from agent.sales_crm import SalesCrmStore
 
 
 _OBJECT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_MAX_COMPANIES_PER_RUN = 100
+_MAX_CONTACTS_PER_RUN = 250
 
 
 class HubSpotSyncError(RuntimeError):
@@ -73,6 +75,8 @@ class HubSpotCrmSynchronizer:
             "skipped_missing_identity": 0,
             "skipped_unmapped_company": 0,
             "association_failures": 0,
+            "companies_deferred": 0,
+            "contacts_deferred": 0,
         }
         try:
             companies = self._crm.list_records(
@@ -81,6 +85,10 @@ class HubSpotCrmSynchronizer:
             contacts = self._crm.list_records(
                 workspace_id=workspace_id, actor_id=actor_id, entity="contacts"
             )
+            counts["companies_deferred"] = max(0, len(companies) - _MAX_COMPANIES_PER_RUN)
+            counts["contacts_deferred"] = max(0, len(contacts) - _MAX_CONTACTS_PER_RUN)
+            companies = companies[:_MAX_COMPANIES_PER_RUN]
+            contacts = contacts[:_MAX_CONTACTS_PER_RUN]
             remote_companies: dict[str, str] = {}
             for company in companies:
                 domain = _text(company.get("domain"), 253).casefold().rstrip(".")
