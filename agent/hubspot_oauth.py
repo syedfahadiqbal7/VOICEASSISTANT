@@ -189,7 +189,7 @@ class HubSpotCredentialStore:
 
     @contextmanager
     def _guard(self) -> Iterator[None]:
-        with self._guard():
+        with self._lock:
             lock_path = self.path.with_name(self.path.name + ".lock")
             lock_path.parent.mkdir(parents=True, exist_ok=True)
             with lock_path.open("a+b") as handle:
