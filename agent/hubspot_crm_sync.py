@@ -60,10 +60,15 @@ class HubSpotCrmSynchronizer:
             "hub_id": str(hub_id)[:64],
             "write_confirmed": confirm_write,
             "companies_created": 0,
+            "companies_planned_create": 0,
+            "companies_planned_update": 0,
             "companies_updated": 0,
             "contacts_created": 0,
+            "contacts_planned_create": 0,
+            "contacts_planned_update": 0,
             "contacts_updated": 0,
             "associations_created": 0,
+            "associations_planned": 0,
             "ambiguous_matches": 0,
             "skipped_missing_identity": 0,
             "skipped_unmapped_company": 0,
@@ -100,6 +105,8 @@ class HubSpotCrmSynchronizer:
                             confirm_write=True,
                         )
                         counts["companies_updated"] += 1
+                    else:
+                        counts["companies_planned_update"] += 1
                 elif confirm_write:
                     created = client.create_company(
                         properties={"name": name, "domain": domain},
@@ -110,6 +117,8 @@ class HubSpotCrmSynchronizer:
                         raise HubSpotSyncError("HubSpot company creation returned an invalid record ID")
                     remote_companies[str(company.get("id", ""))] = remote_id
                     counts["companies_created"] += 1
+                else:
+                    counts["companies_planned_create"] += 1
 
             association_type_id: int | None = None
             association_types_loaded = False
@@ -140,6 +149,8 @@ class HubSpotCrmSynchronizer:
                             confirm_write=True,
                         )
                         counts["contacts_updated"] += 1
+                    elif properties:
+                        counts["contacts_planned_update"] += 1
                 elif confirm_write:
                     created = client.create_contact(
                         properties={"email": email, **properties}, confirm_write=True,
@@ -149,6 +160,7 @@ class HubSpotCrmSynchronizer:
                         raise HubSpotSyncError("HubSpot contact creation returned an invalid record ID")
                     counts["contacts_created"] += 1
                 else:
+                    counts["contacts_planned_create"] += 1
                     continue
 
                 local_company_id = contact.get("company_id")
@@ -159,6 +171,7 @@ class HubSpotCrmSynchronizer:
                     counts["skipped_unmapped_company"] += 1
                     continue
                 if not confirm_write:
+                    counts["associations_planned"] += 1
                     continue
                 if not association_types_loaded:
                     association_types = client.contact_company_association_types()
