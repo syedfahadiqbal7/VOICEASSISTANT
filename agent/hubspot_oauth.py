@@ -11,10 +11,12 @@ import os
 import re
 import secrets
 import threading
+from contextlib import contextmanager
+from typing import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import requests
 
@@ -28,7 +30,7 @@ _TOKEN_URL = _OAUTH_ROOT + "/token"
 _MAX_RESPONSE_BYTES = 64 * 1024
 _TIMEOUT = (3.05, 15.0)
 _WORKSPACE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_TOKEN_RE = re.compile(r"^[A-Za-z0-9._~-]{8,8192}$")
+_TOKEN_RE = re.compile(r"^[^\\s\\x00-\\x1f\\x7f]{8,8192}$")
 _SCOPE_RE = re.compile(r"^[a-z][a-z0-9_:.]{0,127}$")
 
 
@@ -50,8 +52,12 @@ class HubSpotOAuthClient:
             raise ValueError("A valid HubSpot OAuth client ID is required")
         if not isinstance(client_secret, str) or not client_secret.strip() or len(client_secret) > 4096:
             raise ValueError("A valid HubSpot OAuth client secret is required")
-        if not isinstance(redirect_uri, str) or not redirect_uri.startswith("https://") or len(redirect_uri) > 2048:
-            raise ValueError("HubSpot OAuth redirect URI must be HTTPS")
+        parsed_redirect = urlsplit(redirect_uri) if isinstance(redirect_uri, str) else None
+        if (not isinstance(redirect_uri, str) or len(redirect_uri) > 2048
+                or parsed_redirect.scheme != "https" or not parsed_redirect.hostname
+                or parsed_redirect.username is not None or parsed_redirect.password is not None
+                or parsed_redirect.fragment):
+            raise ValueError("HubSpot OAuth redirect URI must be a valid HTTPS URL without userinfo or fragment")
         if not allowed_scopes or len(allowed_scopes) > 50 or any(
             not isinstance(scope, str) or not _SCOPE_RE.fullmatch(scope)
             for scope in allowed_scopes
@@ -180,6 +186,38 @@ class HubSpotCredentialStore:
         self._authorize_workspace = authorize_workspace
         self._lock = threading.RLock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    @contextmanager
+    def _guard(self) -> Iterator[None]:
+        with self._guard():
+            lock_path = self.path.with_name(self.path.name + ".lock")
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            with lock_path.open("a+b") as handle:
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"\\0")
+                    handle.flush()
+                handle.seek(0)
+                acquired = False
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    elif os.name == "posix":
+                        import fcntl
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                    else:
+                        raise HubSpotOAuthError("HubSpot credential storage requires OS file locking")
+                    acquired = True
+                    yield
+                finally:
+                    if acquired:
+                        handle.seek(0)
+                        if os.name == "nt":
+                            import msvcrt
+                            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
     def _authorize(self, workspace_id: str, actor_id: str, action: str) -> None:
         if (not isinstance(workspace_id, str) or not _WORKSPACE_RE.fullmatch(workspace_id)
