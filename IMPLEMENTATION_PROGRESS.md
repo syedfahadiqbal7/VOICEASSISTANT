@@ -284,3 +284,10 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - CI run #912 (run ID 49501773631, head `cb2ddbe5ac4d0d353adb0eb8c640483436632801`) completed successfully: Windows Python regression tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation all passed. Release publishing was skipped as expected for a non-tag event.
 - Added a focused Flutter regression verifying that a recovered peer can later enter a new disconnect grace window, alongside cancellation, single-expiry, permanent disposal, and invalid-duration coverage.
 - The expanded mobile lifecycle test suite is committed for the next branch-head CI run; its validation is pending. This tests the extracted disconnect-recovery policy, not a live WebRTC device/network reconnect.
+
+## CI #913 and authenticated ICE restart protocol specification (2026-12-15)
+
+- CI run #913 (run ID 49505344059, head `3dc35780e176db14d46729952454ae0958ffbeb0`) completed successfully: Windows Python regression tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation all passed. Release publishing was skipped as expected for a non-tag event.
+- The added `RemoteDisconnectRecovery` regression suite is therefore CI-validated. It verifies grace-window cancellation, one-shot expiry, a fresh grace window after recovery, disposal, and invalid duration. It does not simulate live WebRTC reconnection.
+- Added `docs/REMOTE_ICE_RESTART_PROTOCOL.md` specifying generation-bound signed offers/answers/candidates, single-pending-negotiation state, stale-message rejection, authorization rechecks, bounded candidate queues, timeout/failure behavior, and runtime/deployment acceptance gates.
+- This is a protocol specification only. ICE restart/reconnect is not implemented or enabled. The next implementation step is to verify the pinned Flutter WebRTC and aiortc runtimes' ICE-restart semantics, then add generation-bound signaling and deterministic tests without weakening the existing fail-closed lifecycle.
