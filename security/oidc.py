@@ -169,13 +169,14 @@ class OIDCTokenVerifier:
             lambda: _fetch_jwks(configuration.jwks_uri, float(configuration.timeout_seconds))
         )
         self._clock = clock
+        self._cache_clock = time.monotonic
         self._lock = threading.RLock()
         self._keys: dict[str, rsa.RSAPublicKey] = {}
         self._loaded_at = 0.0
 
     def _load_keys(self, *, force: bool = False) -> dict[str, rsa.RSAPublicKey]:
         with self._lock:
-            now = self._clock()
+            now = self._cache_clock()
             if not force and self._keys and now - self._loaded_at < self.configuration.jwks_ttl_seconds:
                 return self._keys
             try:
@@ -225,7 +226,10 @@ class OIDCTokenVerifier:
         parts = token.split(".")
         if len(parts) != 3:
             raise OIDCVerificationError("OIDC token must have exactly three JWT segments")
-        signing_input = (parts[0] + "." + parts[1]).encode("ascii", errors="strict")
+        try:
+            signing_input = (parts[0] + "." + parts[1]).encode("ascii", errors="strict")
+        except UnicodeEncodeError as error:
+            raise OIDCVerificationError("OIDC token contains non-ASCII JWT segments") from error
         header = _json_object(_decode_segment(parts[0], "header", 4096), "header")
         claims = _json_object(_decode_segment(parts[1], "claims", 12 * 1024), "claims")
         if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
@@ -235,6 +239,8 @@ class OIDCTokenVerifier:
         ):
             raise OIDCVerificationError("OIDC token uses an unsupported protected header")
         kid = header["kid"]
+        if not kid or len(kid) > 256:
+            raise OIDCVerificationError("OIDC token key ID is invalid")
         keys = self._load_keys()
         key = keys.get(kid)
         if key is None:

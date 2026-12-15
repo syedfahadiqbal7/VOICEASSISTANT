@@ -131,11 +131,12 @@ def test_duplicate_json_properties_are_rejected():
 def test_unknown_kid_refreshes_jwks_once_for_key_rotation():
     old_private, old_jwk = _keypair()
     new_private, new_jwk = _keypair()
+    new_jwk["kid"] = "rotated-key"
     responses = iter([_jwks(old_jwk), _jwks(new_jwk)])
     calls = []
     verifier = _verifier(old_jwk, loader=lambda: (calls.append(True), next(responses))[1])
     assert verifier.verify(_token(old_private)).subject == "user-123"
-    token = _token(new_private, kid="test-key")
+    token = _token(new_private, kid="rotated-key")
     assert verifier.verify(token).subject == "user-123"
     assert len(calls) == 2
 
