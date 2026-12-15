@@ -267,3 +267,14 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Added client and service tests for association API request shape, explicit write approval, read-only preview, create/update, duplicate ambiguity, workspace authorization ordering, invalid association metadata, missing identities, resource cleanup, and per-run bounds. Added the suite to Windows CI.
 - New sync implementation commits are pending CI validation. No live HubSpot app credentials or portal were available, so provider acceptance is not claimed.
 - This is a one-way local-CRM-to-HubSpot push foundation, not bidirectional sync. Remote object IDs are resolved by provider search on each run rather than persisted locally. Partial provider writes are not transactional; retries are designed to re-resolve by email/domain. OAuth revocation, webhook signature verification, distributed refresh locking, verified application RBAC/UI wiring, retry queue/backoff, conflict-resolution policy, and live provider acceptance remain outstanding.
+
+
+## HubSpot OAuth remote revocation and safe disconnect (2026-12-15)
+
+- CI run #909 (run ID 49495987311, head `fe7f18224c6b52d38fcce94cdbb03ebb3f07e6ee`) passed: Windows Python regression suite, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation. This validates the HubSpot CRM sync foundation and its included tests.
+- Added `HubSpotOAuthClient.revoke` using HubSpot's date-versioned `POST /oauth/2026-03/token/revoke` endpoint. Client credentials, refresh token, and `token_type_hint=refresh_token` are sent in the form-encoded request body, never in the URL.
+- Changed workspace disconnect to require the configured OAuth client and revoke the remote refresh token before deleting the encrypted local credential record. If remote revocation fails, local credentials are retained so disconnect can be retried; the operation does not silently perform local-only deletion.
+- The disconnect operation re-checks workspace authorization after remote revocation and verifies the stored refresh token has not changed before deleting the workspace record. The shared local OS file lock prevents another process using the same filesystem from refreshing that credential concurrently during disconnect.
+- Added tests for revocation request shape, response cleanup, workspace-scoped disconnect, and retention of local credentials when provider revocation fails.
+- Implementation and tests are committed after CI #909 and require a new branch-head CI run. No live HubSpot portal/app credentials were available; provider acceptance remains unverified.
+- Operational limitation: the credential-store lock is local-filesystem coordination, not a distributed lock. The network revocation request occurs while that lock is held to serialize disconnect against refresh; this may delay other credential-store operations sharing the same file. A distributed credential/refresh coordinator remains outstanding.
