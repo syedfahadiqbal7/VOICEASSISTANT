@@ -239,3 +239,14 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Added `tests/test_hubspot_client.py` for API request contracts, validation, explicit write confirmation, redirect/network/HTTP handling, response bounds, and secret non-disclosure; added it to Windows CI.
 - CI validation is pending on the latest branch-head run. No live HubSpot credentials, OAuth install flow, token vault, associations, webhooks, bidirectional sync, or HubSpot acceptance test are included yet.
 - OAuth follow-up must use HubSpot's current date-versioned OAuth endpoints rather than the legacy v1 token API; token exchange/refresh and workspace-scoped encrypted persistence remain the next separate milestone.
+
+
+## HubSpot OAuth v3 and encrypted workspace credentials (2026-12-15)
+
+- Added `agent/hubspot_oauth.py` with the current date-versioned HubSpot OAuth token endpoint (`/oauth/2026-03/token`), authorization-code exchange, and refresh-token exchange using HTTPS form-encoded POST bodies. The legacy OAuth v1 token endpoint is not used.
+- Authorization URLs use a cryptographically random state nonce, a configured HTTPS redirect URI, and an explicit OAuth scope allowlist. Pending state is persisted encrypted, expires after 10 minutes, is single-use, and is bound to the initiating workspace and actor.
+- Added `HubSpotCredentialStore` with encrypted persistence through the existing authenticated data-protection layer. Credentials are keyed by workspace, and every connect/read/disconnect operation requires the trusted workspace authorization callback. Token refresh persists the latest refresh token returned by HubSpot.
+- Credential read/modify/write operations use a process-local mutex plus an OS file lock. OAuth HTTP calls reject redirects, verify TLS, bound timeout and response size, and sanitize network/provider errors. Token values are never included in public metadata or error messages.
+- Added `tests/test_hubspot_oauth.py` for OAuth URL/state, redirect validation, form-body contracts, token refresh/rotation, response bounds, secret non-disclosure, encrypted storage, workspace isolation, authorization enforcement, and corrupt-store failure. Added the suite to Windows CI.
+- Validation is pending the latest branch-head CI. No live HubSpot app credentials or portal were available; no live OAuth install has been exercised.
+- Remaining integration work: wire the OAuth service to the application's verified identity/RBAC and admin UI; implement token revocation/disconnect against HubSpot's current revoke endpoint; add distributed refresh coordination for multi-host deployments; implement contact/company association and bidirectional sync, webhook signature verification, and live provider acceptance. The current file lock coordinates processes sharing one local filesystem only; it is not a distributed lock.
