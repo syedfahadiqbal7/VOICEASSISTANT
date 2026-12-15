@@ -75,6 +75,12 @@ class SalesCrmStore:
         with self._guard():
             self._read_unlocked()
 
+    def authorize(self, *, workspace_id: str, actor_id: str, action: str) -> None:
+        """Verify a workspace permission before a provider call or other side effect."""
+        if not isinstance(action, str) or not action.startswith("crm."):
+            raise WorkspaceAuthorizationError("Unsupported CRM authorization action")
+        self._authorize(workspace_id, actor_id, action)
+
     def _authorize(self, workspace_id: str, actor_id: str, action: str) -> None:
         if not _valid_id(workspace_id) or not _valid_id(actor_id):
             raise WorkspaceAuthorizationError("A valid workspace and verified actor are required")
