@@ -1,0 +1,336 @@
+# VoiceAssistant implementation progress
+
+## Baseline and source of truth
+
+- Canonical source: syedfahadiqbal7/VOICEASSISTANT.
+- Active implementation branch: feature/short-lived-turn-credentials.
+- Work is based on the official GitHub repository, not the older uploaded ZIP snapshot.
+
+## Completed in this workstream
+
+### Authenticated ICE configuration endpoint
+
+- Added strict STUN/TURN URL validation and Coturn REST short-lived credentials bound to expiry and device ID.
+- Added HTTPS-only GET /remote/ice-servers, protected by active device-bound remote-session tickets and per-device rate limiting.
+- Shared TURN secret is never returned to clients.
+- Responses use Cache-Control: no-store, private and Pragma: no-cache.
+- Added Python unit/API regression tests and included them in Windows CI.
+
+### Self-hosted Coturn deployment foundation
+
+- Added docker-compose.turn.yml with a pinned Coturn image, required-secret/public-IP interpolation, TLS certificate mounts, bounded relay ports, disabled CLI, peer restrictions, read-only root filesystem, dropped Linux capabilities, and no-new-privileges.
+- Added .env.turn.example with placeholder-only values.
+- Added docs/COTURN_DEPLOYMENT.md covering setup, DNS/TLS, firewall ports, secret handling/rotation, and validation limits.
+- Added tests/test_turn_deployment.py to validate Compose YAML and security-sensitive deployment invariants.
+- Added the deployment test to the Windows CI regression command.
+
+### Mobile ICE configuration client foundation
+
+- Added IceServerConfiguration with strict response shape, URL scheme/authority/query, expiry, TURN credential format, device binding, and cache-policy validation.
+- Added authenticated HTTPS fetch support using the active session ID, ticket, and paired device ID; redirects are rejected and response size/time are bounded.
+- Added Flutter unit tests for valid STUN/TURN parsing, expired/overlong credentials, malformed URLs, embedded credentials, mismatched device binding, and HTTPS-only endpoint enforcement.
+- The validated ICE configuration is now consumed by the mobile RTCPeerConnection offerer and the desktop WebRTC peer.
+
+### Mobile WebRTC peer and DataChannel transport
+
+- Added the `flutter_webrtc` dependency and a mobile RTCPeerConnection implementation using the authenticated ICE configuration and existing signed signaling client.
+- Added an on-demand mobile offerer lifecycle: creates an ordered SCTP DataChannel, creates/sets a local SDP offer, sends the signed offer, applies a verified SDP answer, and exchanges bounded ICE candidates.
+- Buffers local ICE candidates until the signed SDP offer is sent, and queues bounded remote candidates received before the answer is applied.
+- Integrated the peer lifecycle with `WebSocketService`; after the owner-approved signed remote QR session establishes authenticated signaling, mobile automatically creates the SDP offer and ordered DataChannel. Peer state is exposed and peer resources are closed with remote-session cleanup.
+- The DataChannel is transport-only at this stage. Incoming application frames are deliberately drained and discarded; no commands are sent or accepted until the authenticated ephemeral-key handshake, AEAD framing, and command authorization protocol are implemented.
+- Added unit tests for ICE candidate shape, type, size, and media-index validation.
+- The desktop aiortc peer and in-process relay attachment are now implemented; end-to-end negotiation still awaits CI and real device/network validation.
+
+### Desktop WebRTC peer and local signaling attachment
+
+- Added an in-process desktop signaling adapter that attaches the local WebRTC worker to the existing relay without opening another localhost port or weakening the loopback-only desktop signaling boundary.
+- The adapter reuses the same relay verification path for mobile signatures, session/device binding, sequence/replay checks, rate limits, and periodic active-session revalidation.
+- Added a desktop aiortc RTCPeerConnection worker. It receives the mobile signed SDP offer, validates it, creates and sends a signed SDP answer, and accepts bounded trickled ICE candidates.
+- Desktop ICE servers are built from the same server-side STUN/TURN environment policy and use device-bound, short-lived Coturn REST credentials. TURN shared secret remains local to the desktop/server and is not sent to the mobile peer.
+- The desktop QR session UI starts the local peer only after the device-bound session becomes active, and revocation/expiry stops the peer. The mobile app automatically starts its offerer after the authenticated signaling channel is established.
+- Added pinned aiortc 1.17.2 and PyAV 18.1.1 dependencies; PyAV is pinned to a release with CPython 3.11 Windows ABI3 wheels. Added Windows CI tests for desktop ICE config, candidate validation, signed answer generation, and local signaling queue behavior.
+- The DataChannel is accepted only when its label and ordered mode match the protocol, but application frames are intentionally discarded. No remote commands are dispatched until the authenticated ephemeral-key handshake, AEAD framing, and command authorization protocol are implemented.
+- This is a desktop negotiation foundation, not a verified end-to-end mobile/desktop connection. No live TURN allocation or separate-NAT test has been performed.
+
+### Mobile signed signaling client foundation
+
+- Added `RemoteSignalingService` for the authenticated mobile signaling WebSocket at `/remote/signaling/mobile/{session_id}`.
+- Connects only through the trusted HTTPS desktop endpoint upgraded to WSS and sends the device ID, session ID, and short-lived session ticket in authentication headers.
+- Signs outbound SDP/ICE signaling envelopes with the paired mobile Ed25519 identity and verifies inbound desktop signatures against the pinned desktop public key.
+- Enforces session/sender/recipient binding, bounded message lifetime, supported signaling message types, canonical signatures, and monotonically increasing sequence numbers.
+- Serializes both inbound verification and outbound signing/sends so asynchronous crypto cannot reorder protocol sequence numbers.
+- Added unit tests for valid signatures, identity/session mismatch, expiry, replay/out-of-order sequence, unsupported message types, tampering, and malformed signatures.
+- Integrated the ICE configuration and signed signaling client into `WebSocketService` for signed remote-session QR connections: after the authenticated desktop WebSocket connects, the mobile app fetches fresh device-bound ICE configuration and opens the authenticated WSS signaling channel.
+- Exposes the validated ICE server list, signaling connection state, a verified-envelope callback for the future WebRTC peer, and a typed signaling send method.
+- Closes the signaling channel and clears transient ICE state on reconnect, manual disconnect, forgotten connection, remote-session revocation/expiry, `session.end`, and service disposal.
+- The signaling WebSocket handshake is awaited with a bounded timeout before the client reports it connected.
+- The mobile signaling client is connected to the mobile RTCPeerConnection lifecycle; the desktop peer is now attached through the same authenticated relay path.
+
+
+### Ephemeral remote-channel key schedule foundation
+
+- Added a shared X25519 + HKDF-SHA256 key schedule in Python and Dart using the same protocol domain separator, canonical context JSON, salt derivation, HKDF info string, and directional 32-byte key split.
+- Context binds the derived key material to protocol version, session ID, mobile device ID, and desktop identity ID. Mobile-to-desktop and desktop-to-mobile keys are distinct.
+- Added deterministic cross-language interoperability vectors and negative tests for malformed public-key lengths and invalid context identifiers.
+- This commit adds primitives only. It does not yet exchange handshake messages, authenticate ephemeral public keys, instantiate AES-GCM/AEAD frames, or enable DataChannel application messages. Both peers must authenticate the complete handshake transcript with their already-pinned Ed25519 identities before any derived key can be used.
+
+## Verification
+
+- CI run #778 (run ID 48036604927) succeeded:
+  - Windows Python regression suite: 542 passed.
+  - Phase 0 smoke tests: 16 passed.
+  - Flutter analyzer and 38 tests passed.
+  - Android release APK build passed.
+  - Unsigned iOS Simulator build passed.
+- CI run #782 (run ID 48040030668) succeeded after the Coturn deployment additions:
+  - Windows Python regression test step passed.
+  - Phase 0 smoke test step passed.
+  - Flutter analyzer and test step passed.
+  - Android APK build passed.
+  - Unsigned iOS Simulator validation passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- CI run #796 (run ID 48044398057, head a2d8e312c919f2ce3e48179387bfb51913c0fc36) succeeded after the mobile ICE configuration client and tests were added:
+  - Windows Python regression suite: 546 passed.
+  - Phase 0 smoke tests: 16 passed, 0 failed.
+  - Flutter analyzer passed and all 44 Flutter tests passed.
+  - Android APK build passed.
+  - Unsigned iOS Simulator build passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- CI emitted forward-compatibility warnings that the current Android Gradle, Kotlin and Gradle versions will need upgrades before future Flutter releases; these are warnings, not failures.
+- CI run #650 (run ID 48065058443, head 6b2ed863525688b909641864ff4d9ccdd46e58df) succeeded after the signed mobile signaling client and tests were added:
+  - Windows Python regression suite: 546 passed.
+  - Phase 0 smoke tests: 16 passed, 0 failed.
+  - Flutter Analyze passed and all 50 Flutter tests passed.
+  - Android release APK build passed.
+  - Unsigned iOS Simulator build passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- CI run #400 (run ID 48240005049, head 8039e436e1962aac5c938edd448b6420108ecd17) succeeded after mobile session-lifecycle integration:
+  - Windows Python regression suite: 546 passed in 333.48 seconds.
+  - Phase 0 smoke tests: 16 passed, 0 failed.
+  - Flutter Analyze passed and all 50 Flutter tests passed.
+  - Android release APK build passed (67.1 MB).
+  - Unsigned iOS Simulator build passed.
+  - GitHub Release was skipped as expected for a non-tag workflow event.
+- No Coturn server has been provisioned or started. No live TLS, public firewall, relay allocation, or separate-NAT acceptance test has been performed.
+
+## Remaining cross-network implementation
+
+1. Validate the desktop aiortc peer, failure cleanup, and strict ICE candidate parsing in the latest Windows CI; then add a real in-process aiortc DataChannel negotiation test.
+2. Implement and verify the cross-platform ephemeral-key handshake and AEAD-protected DataChannel framing, binding keys to desktop/mobile identities, session ID, and device ID.
+3. Define a strict command allowlist and route only AEAD-authenticated, role-authorized, explicitly approved actions to the existing desktop bridge. Keep all other DataChannel messages rejected.
+4. Add reconnect, ICE restart, revocation propagation, session timeout, and TURN credential refresh.
+5. Provision a public/self-hosted Coturn host, DNS, certificate, firewall and protected shared secret; verify real relay allocations.
+6. Run Windows desktop runtime tests and real mobile/desktop acceptance tests across separate NATs, including forced TURN relay.
+
+Current capability includes authenticated remote-session QR redemption, short-lived ICE configuration retrieval, Coturn deployment scaffolding, mobile WebRTC offerer transport, and a desktop aiortc peer attached to the authenticated signaling relay. Cross-network connectivity has not been proven in a real deployment, and remote command/control is NOT operational because the DataChannel application protocol remains disabled.
+
+- CI run #811 (run ID 48242329566, head 953d4ebfa1aee1d17f24f5b1ebc24c94abb2b084) succeeded after the mobile WebRTC peer/DataChannel transport: Windows regression tests and Phase 0 smoke tests passed, Flutter Analyze and all Flutter tests passed, Android APK build passed, and unsigned iOS Simulator build passed.
+- CI run #821 (run ID 48246963342, head 8632c5605519c3072540963dfb4247861892ca4f) completed successfully after desktop WebRTC peer integration: Windows dependency installation, Python security/reliability regression suite, Phase 0 smoke tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator build all passed. Release publishing was skipped as expected for a non-tag event.
+- Follow-up hardening now guarantees the desktop peer closes its local signaling attachment even when session authorization or peer-connection creation fails. ICE candidate parsing now requires a media-section reference and rejects unsupported component/protocol/port/type attributes. Added regression tests for both cleanup failure paths and candidate validation.
+- CI run #823 (run ID 48257125470) was queued for the cleanup and candidate-parser changes; additional cleanup tests were committed immediately afterward, so verify the newest branch-head CI before treating these follow-up changes as validated.
+
+- CI run #826 (run ID 48266367559, head ecfc970514a3c4bd455e914e3b5d2ed910ffc337) succeeded: Windows Python regression suite, Phase 0 smoke tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator build all passed. The real in-process aiortc DataChannel negotiation regression test is included in that run.
+
+- Follow-up key-schedule implementation is committed on the active branch: Python and Dart X25519/HKDF-SHA256 primitives plus cross-language fixed-vector tests. CI for these additions is pending; application DataChannel traffic remains disabled.
+
+## Latest remote-channel security hardening (2026-12-10)
+
+- Added the cross-platform AES-256-GCM frame codec in Python and Dart. Frames authenticate a version/direction/sequence header, enforce a 64 KiB plaintext ceiling, reject tampering and out-of-order/replayed frames, and use independent directional keys. Cross-language fixed-vector and negative tests are included.
+- Added signed X25519 handshake primitives in Python and Dart. The mobile hello is signed by the paired Ed25519 identity; the desktop response binds the full context and both ephemeral keys and is signed by the desktop identity pinned from the QR. Both sides derive the same two directional keys only after signature verification.
+- Desktop handshake replay protection now defaults to one bounded, thread-safe process-wide replay cache shared across peer instances. Callers may inject a dedicated cache for isolated tests.
+- Added a regression test proving that a signed client hello cannot be replayed through a second desktop handshake instance when the default cache is used.
+- CI run #842 passed on the previous branch head before this latest replay-cache hardening. The commits for the shared replay cache and its regression test have triggered a new CI run; their validation is pending.
+- Important limitation: the signed handshake and AEAD codecs are still primitives, not yet wired into the live mobile/desktop DataChannel. No encrypted finish confirmation has been exchanged. The DataChannel remains transport-only and all application command frames remain discarded. Do not describe the remote-control channel as secure or operational yet.
+
+## Next implementation task
+
+Integrate the signed handshake and AEAD finish exchange into the actual DataChannel lifecycle on both peers. The channel must remain unusable until client_finish and server_finish authenticate successfully. Re-check active session authorization/revocation before each handshake transition and each frame. After secure establishment, continue rejecting application commands until the separate command allowlist, role authorization, and explicit human-approval gate are implemented. Add in-process end-to-end tests for the complete encrypted handshake/finish exchange before enabling any application payload handling.
+
+## Live DataChannel handshake integration (2026-12-10)
+
+- Wired the desktop aiortc DataChannel to accept only a bounded signed `client_hello`, validate it against the paired mobile identity and active session context, and return the signed `server_hello`.
+- The desktop creates separate directional AES-GCM codecs only after the signed handshake verifies. It requires encrypted `client_finish`, sends encrypted `server_finish`, and waits for an encrypted `client_ack` before marking its side established. This final acknowledgement prevents the desktop from treating a merely transmitted server finish as proof that the mobile peer authenticated it.
+- Wired the mobile Flutter DataChannel to create/sign `client_hello` using its paired mobile identity, verify the pinned desktop `server_hello`, derive directional keys, and exchange encrypted `client_finish` / `server_finish` / `client_ack` confirmations. Mobile marks its side established only after validating `server_finish` and sending the encrypted acknowledgement.
+- Both peers re-check active session authorization around handshake transitions and authenticated frame processing. Unexpected/malformed protocol input fails closed and closes the DataChannel.
+- After finish succeeds, authenticated application frames are still discarded. No remote command, desktop bridge action, or other application payload is dispatched; command allowlist, role/RBAC checks, and explicit human approval remain separate prerequisites.
+- Added a real in-process aiortc regression intended to exercise signed hello verification, server signature verification, all three encrypted finish messages, and revocation re-check over SCTP. Latest CI must validate this integration before it is treated as complete.
+- Remaining validation: confirm Windows Python tests, Flutter analyzer/tests, Android build, and iOS simulator validation on the new branch head; then add Flutter-side lifecycle tests, handshake timeout/reconnect handling, and real device/TURN acceptance.
+
+- CI run #858 (run ID 48512759858, head 0a91c93fabbc1dd44136d50eeec7c710a52266e3) completed: Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation passed. Windows Python regression suite had 567 passed and one failure in the new live DataChannel handshake test.
+- Root cause from the Windows job log: the DataChannel handler read `handshake_id` from the `DesktopRemoteChannelHandshake` object, but the accepted identifier is returned by `accept_client_hello` as `DesktopHandshakeResult.handshake_id`. This caused the desktop handler to fail before sending encrypted `server_finish`; the test then timed out waiting for that frame.
+- Fixed by storing the verified result's handshake ID on the desktop peer and using that value for both encrypted finish and acknowledgement validation. Commit: `158cf939a768a4f345bb6069252b8caf5373c31f`. CI for this fix is pending; do not mark the handshake integration validated until the new Windows run passes.
+
+- CI run #860 (run ID 48549870480, head `b26f1ad25ca1fc8ffc5b53badc984cc5ad807d00`) confirmed the previous handshake-ID fix was incomplete: the desktop still referenced `self._channel_handshake.handshake_id` when constructing `server_finish` and validating `client_ack`. Windows Python tests: 567 passed, 1 failed; Flutter validation/Android build and unsigned iOS Simulator validation passed.
+- Corrected both remaining accesses to use the accepted result's stored `self._channel_handshake_id`. Commit: `3b73eadc2a1fae2289d5e8aa523857963cbcadc9`. New branch-head CI is required before marking the handshake test green.
+
+
+## DataChannel ordering and handshake timeout hardening (2026-12-11)
+
+- CI run #862 (run ID 48566599742, head `b1465b5c114c045e2085a41a92fa31dae5c9d12c`) completed successfully: Windows Python regression suite, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation all passed. GitHub Release was skipped as expected for a non-tag event.
+- Serialized desktop DataChannel message processing through a fair `asyncio.Lock`; concurrent callbacks can no longer overlap protocol state transitions or AEAD receive-sequence updates. Added an arrival-order/non-overlap regression test.
+- Added a bounded 15-second desktop handshake deadline. If the client does not complete the signed/encrypted finish and acknowledgement exchange, the DataChannel and signaling session fail closed. Added a timeout regression test.
+- Added the matching 15-second mobile handshake deadline. It is cancelled after successful server-finish verification/acknowledgement and during peer cleanup.
+- Commits: desktop serialization `10e4dff428238e3f67a54b75a0f59b7c4e0022fd`; serialization regression `2f77c82caacd2370e7b5c006a72cb7bf20d7cbca`; desktop timeout `6da2fd5073207b63ef3141c61e0d4a6baecaf419`; timeout regression `dc8c91ac88858633fa76a9a3922c9c566add99d6`; mobile timeout `42edb8955f2ff88bb8477ba204ff55752c07cba0`.
+- Validation for these new commits is pending the latest branch-head CI. Mobile message processing already uses a serialized Future queue; no duplicate queue implementation was added.
+- Remaining: add focused Flutter lifecycle/timeout regression coverage, verify the new desktop tests and mobile timeout in CI, then proceed to reconnect/ICE restart and real-device/TURN acceptance. Do not enable application commands; RBAC, explicit human approval, and command authorization remain prerequisites.
+
+
+## CI #868 and bounded disconnect recovery (2026-12-12)
+
+- CI run #868 (run ID 48734065998, head `f320a76d86a2fd4579d8c3f00194491dd93efbc5`) completed successfully. Windows Python security/reliability regression tests, Phase 0 smoke tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation passed. Release publishing was skipped as expected for a non-tag event.
+- Added bounded disconnect recovery cleanup on both peers. Mobile cancels the grace timer if the peer returns to Connected; if it remains Disconnected for 8 seconds, or enters Failed/Closed, it closes the peer and clears transport resources. Desktop uses the same 8-second grace period, cancels it on recovery, and closes the signaling attachment if the connection remains disconnected or becomes failed/closed.
+- Added desktop regression tests for timeout cleanup and successful recovery cancellation. A test-stub correction was committed after review.
+- Commits after the green CI: mobile recovery `08214d67207d86c8bc1a591090f12b1ca8c4e58c`; desktop recovery `7cde149cd42a19e0c637e0b9891647420be80d77`; desktop recovery tests `b7fbff55404ec5060dd0fb78726f37e0a84e5429`; test stub correction `f46f1a08741f52d08fbef4400ca79eb351a2ff2d`.
+- These changes provide bounded failure cleanup, not ICE restart or automatic reconnection. The signaling protocol currently accepts only the initial SDP offer; renegotiation/ICE restart needs a separately specified authenticated flow and replay-safe offer generation. Do not imply that reconnection is implemented.
+- Validation for the new disconnect-recovery commits is pending the latest branch-head CI. Remaining: add mobile lifecycle regression coverage, validate current Windows/Flutter/iOS/Android jobs, then design authenticated ICE restart/reconnect and proceed to real device/TURN acceptance.
+- Application commands remain disabled pending the separate command allowlist, workspace RBAC, verified human identity, and explicit human approval gates.
+
+
+## December 2026 completion execution (2026-12-12)
+
+- Added `DECEMBER_2026_COMPLETION_PLAN.md` with the 31 December release-candidate target, remote transport/security, identity/RBAC/scanner, and Sales & Marketing workstreams, acceptance gates, sequencing, and external dependencies.
+- CI run #872 (run ID 48961430754, head `72c3155edf7b410c6dc232eec9f47f269ac8b340`) completed successfully across Windows Python tests, Flutter validation, Android build, and unsigned iOS simulator validation.
+- Began the next mobile lifecycle testability task by extracting the transient-disconnect grace timer into a pure Dart `RemoteDisconnectRecovery` component. It is integrated into `MobileWebRtcPeer` and has focused tests for recovery cancellation, timeout, disposal, and invalid duration.
+- This lifecycle extraction and its tests are not yet CI-validated. The December plan is a target, not a claim that all milestones can be guaranteed; live provider credentials, Coturn infrastructure, Keycloak configuration, and real-device/network acceptance remain external dependencies.
+
+
+## Sales & Marketing CRM foundation (2026-12-14)
+
+- Added a provider-neutral CRM persistence foundation in agent/sales_crm.py: companies, contacts, leads, workspace-scoped listing, and lead qualification updates.
+- CRM records are stored with the existing authenticated encryption and atomic-write mechanism; a cross-process OS file lock serializes reads/writes.
+- Every operation requires a workspace authorization callback and verified actor ID. Missing/failed authorization denies access. This is an enforcement seam, not a claim that the wider application already has a complete identity/RBAC service.
+- Duplicate company domains, contact email addresses, and Apollo/HubSpot external IDs are rejected within the workspace; the same identities may exist in separate workspaces.
+- Lead scores are deterministic and explainable: persisted factors carry their individual point contributions. No provider OAuth, Apollo discovery/enrichment, HubSpot sync, campaign execution, or user-facing CRM UI is included in this foundation.
+- Added focused tests for encryption, tenant isolation, cross-workspace relationship rejection, authorization fail-closed behavior, duplicate prevention, explainable scoring, validation, and corrupt-store handling. CI validation is pending.
+
+
+## Apollo lead-discovery and enrichment adapter (2026-12-14)
+
+- Added `agent/apollo_client.py` with fixed-host Apollo API-key authentication, bounded connect/read timeouts, redirects rejected, TLS verification enabled, streaming response-size limits, sanitized failures, and strict search filters/pagination.
+- Added explicit opt-in confirmation for credit-consuming person/company enrichment. Personal-email and phone reveal flags remain false; the adapter does not persist provider payloads or log credentials.
+- Added mocked contract/security tests for endpoint/header shape, pagination limits, redirect rejection, response bounds, HTTP/network errors, input validation, enrichment credit confirmation, and environment configuration.
+- This is a provider adapter boundary only. No Apollo credentials or live provider acceptance test were available; no CRM import job, background sync, or user-facing lead-discovery UI is claimed complete.
+- CI run #877 passed for the CRM foundation. Apollo adapter validation is pending the next branch-head CI.
+
+
+## Apollo API contract correction (2026-12-14)
+
+- CI run #878 (run ID 49220551782, head `d1aa2d51c015e56c09401e08ddc628f0d40a9da5`) passed: Windows Python regression tests, Flutter Analyze/tests, Android APK, and unsigned iOS Simulator build. Release publishing was skipped as expected for a non-tag run.
+- Official Apollo API documentation review found that People Search returns Apollo person IDs but not email/phone, and People Match accepts a search result's person ID. The previous adapter did not accept that ID and sent People Match identifying fields in the JSON body rather than query parameters.
+- Corrected People Match to accept `person_id` (mapped to Apollo's `id` query parameter), send identifying fields as query parameters, send `Cache-Control: no-cache`, and retain disabled personal-email/phone reveal defaults. Added focused regression tests.
+- This correction is committed separately and requires a new branch-head CI run. Live Apollo credentials and real provider acceptance remain unavailable; do not mark the live integration gate complete.
+
+## Bounded Apollo-to-CRM import workflow (2026-12-15)
+
+- Added a public fail-closed CRM authorization check so integrations can verify workspace permission before making provider calls.
+- Added `agent/apollo_crm_import.py`: discovery preview returns only a small sanitized set of fields and does not persist raw Apollo search payloads; preview authorization is checked before Apollo is contacted.
+- Import requires explicit credit-spend confirmation, accepts at most 10 unique person IDs, performs a fresh authorized search and verifies every selected ID is still present before any enrichment call.
+- Enrichment is performed only for selected IDs. Contacts are created only when Apollo returns a syntactically valid email; organization/company association is made only when a new company record is safely created. Duplicate CRM records are counted and skipped.
+- Added focused tests for sanitized preview, no enrichment without approval, bounded/validated selections, fresh-search ID validation, successful company/contact/lead creation, missing-email skips, and authorization before provider calls.
+- Added the new tests to Windows CI. Validation is pending on the branch-head run.
+- Current limitations: no UI, OAuth, background queue, automatic retry, HubSpot sync, or live Apollo provider acceptance. The importer is an application service foundation; callers must supply the existing trusted workspace actor and authorization-backed CRM store.
+
+## HubSpot CRM API adapter foundation (2026-12-15)
+
+- Added `agent/hubspot_client.py` using the fixed `https://api.hubapi.com` origin and bearer-token authentication. OAuth token issuance/storage is intentionally kept outside the API adapter so a later workspace credential service can supply the correct tenant token.
+- Added contact lookup by normalized email and company lookup by normalized domain using HubSpot CRM v3 search endpoints.
+- Added contact/company create and update methods. Every write requires explicit `confirm_write=True`; property names are allowlisted, scalar values are bounded, and object IDs are validated before URL construction.
+- HTTP handling rejects redirects, verifies TLS, bounds response size/time, closes responses, sanitizes errors, and exposes bounded Retry-After metadata for 429 handling. No access token is persisted or logged by this client.
+- Added `tests/test_hubspot_client.py` for API request contracts, validation, explicit write confirmation, redirect/network/HTTP handling, response bounds, and secret non-disclosure; added it to Windows CI.
+- CI validation is pending on the latest branch-head run. No live HubSpot credentials, OAuth install flow, token vault, associations, webhooks, bidirectional sync, or HubSpot acceptance test are included yet.
+- OAuth follow-up must use HubSpot's current date-versioned OAuth endpoints rather than the legacy v1 token API; token exchange/refresh and workspace-scoped encrypted persistence remain the next separate milestone.
+
+
+## HubSpot OAuth v3 and encrypted workspace credentials (2026-12-15)
+
+- Added `agent/hubspot_oauth.py` with the current date-versioned HubSpot OAuth token endpoint (`/oauth/2026-03/token`), authorization-code exchange, and refresh-token exchange using HTTPS form-encoded POST bodies. The legacy OAuth v1 token endpoint is not used.
+- Authorization URLs use a cryptographically random state nonce, a configured HTTPS redirect URI, and an explicit OAuth scope allowlist. Pending state is persisted encrypted, expires after 10 minutes, is single-use, and is bound to the initiating workspace and actor.
+- Added `HubSpotCredentialStore` with encrypted persistence through the existing authenticated data-protection layer. Credentials are keyed by workspace, and every connect/read/disconnect operation requires the trusted workspace authorization callback. Token refresh persists the latest refresh token returned by HubSpot.
+- Credential read/modify/write operations use a process-local mutex plus an OS file lock. OAuth HTTP calls reject redirects, verify TLS, bound timeout and response size, and sanitize network/provider errors. Token values are never included in public metadata or error messages.
+- Added `tests/test_hubspot_oauth.py` for OAuth URL/state, redirect validation, form-body contracts, token refresh/rotation, response bounds, secret non-disclosure, encrypted storage, workspace isolation, authorization enforcement, and corrupt-store failure. Added the suite to Windows CI.
+- Validation is pending the latest branch-head CI. No live HubSpot app credentials or portal were available; no live OAuth install has been exercised.
+- Remaining integration work: wire the OAuth service to the application's verified identity/RBAC and admin UI; implement token revocation/disconnect against HubSpot's current revoke endpoint; add distributed refresh coordination for multi-host deployments; implement contact/company association and bidirectional sync, webhook signature verification, and live provider acceptance. The current file lock coordinates processes sharing one local filesystem only; it is not a distributed lock.
+
+
+- CI run #898 (run ID 49485088611, head `8eb147b6950da5a99ed55ce7aa8ec4bfda5d56e9`) completed with Windows Python regression tests at 640 passed / 2 failed; Flutter Analyze/tests, Android APK, and unsigned iOS Simulator build all passed. Both failures were isolated to the new OAuth tests: one test passed a directory rather than a credential-file path on Windows, and another expected a truncated fixture refresh token.
+- Corrected the test helper to normalize directory paths to a credential filename and corrected the refresh-token assertion to match the actual fixture value. Commit: `c72cb32f2916d324b577fd46803f2bda85a90e4f`. New branch-head CI is required; do not mark OAuth tests validated until it passes.
+
+
+## HubSpot workspace CRM synchronization foundation (2026-12-15)
+
+- CI run #900 (run ID 49488839098, head `3e97b4e47f9194e3e723878eed4bcff53656b8b4`) passed: Windows Python regression suite, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation. This validates the prior OAuth corrections; it does not validate the newer sync commits below.
+- Added `agent/hubspot_crm_sync.py` to push workspace-scoped local CRM companies and contacts into the connected HubSpot portal.
+- Sync checks `crm.hubspot.sync` authorization before retrieving credentials or contacting HubSpot. OAuth tokens are obtained from the encrypted workspace credential store; the sync service does not persist or log them.
+- Default execution is read-only preview. Create/update/association operations require `confirm_write=True`. Each invocation is bounded to 100 companies and 250 contacts; deferred records are counted for a later run.
+- Companies are matched by normalized domain and contacts by normalized email. More than one match, or a malformed remote ID, is treated as ambiguous and skipped; no automatic duplicate selection or guessed relationship is made.
+- Contact-company association uses HubSpot CRM Associations v4: the service reads the portal's association labels and only uses the single HubSpot-defined unlabeled association type. It fails closed if that type is missing or ambiguous.
+- Added client and service tests for association API request shape, explicit write approval, read-only preview, create/update, duplicate ambiguity, workspace authorization ordering, invalid association metadata, missing identities, resource cleanup, and per-run bounds. Added the suite to Windows CI.
+- New sync implementation commits are pending CI validation. No live HubSpot app credentials or portal were available, so provider acceptance is not claimed.
+- This is a one-way local-CRM-to-HubSpot push foundation, not bidirectional sync. Remote object IDs are resolved by provider search on each run rather than persisted locally. Partial provider writes are not transactional; retries are designed to re-resolve by email/domain. OAuth revocation, webhook signature verification, distributed refresh locking, verified application RBAC/UI wiring, retry queue/backoff, conflict-resolution policy, and live provider acceptance remain outstanding.
+
+
+## HubSpot OAuth remote revocation and safe disconnect (2026-12-15)
+
+- CI run #909 (run ID 49495987311, head `fe7f18224c6b52d38fcce94cdbb03ebb3f07e6ee`) passed: Windows Python regression suite, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation. This validates the HubSpot CRM sync foundation and its included tests.
+- Added `HubSpotOAuthClient.revoke` using HubSpot's date-versioned `POST /oauth/2026-03/token/revoke` endpoint. Client credentials, refresh token, and `token_type_hint=refresh_token` are sent in the form-encoded request body, never in the URL.
+- Changed workspace disconnect to require the configured OAuth client and revoke the remote refresh token before deleting the encrypted local credential record. If remote revocation fails, local credentials are retained so disconnect can be retried; the operation does not silently perform local-only deletion.
+- The disconnect operation re-checks workspace authorization after remote revocation and verifies the stored refresh token has not changed before deleting the workspace record. The shared local OS file lock prevents another process using the same filesystem from refreshing that credential concurrently during disconnect.
+- Added tests for revocation request shape, response cleanup, workspace-scoped disconnect, and retention of local credentials when provider revocation fails.
+- Implementation and tests are committed after CI #909 and require a new branch-head CI run. No live HubSpot portal/app credentials were available; provider acceptance remains unverified.
+- Operational limitation: the credential-store lock is local-filesystem coordination, not a distributed lock. The network revocation request occurs while that lock is held to serialize disconnect against refresh; this may delay other credential-store operations sharing the same file. A distributed credential/refresh coordinator remains outstanding.
+
+## Mobile disconnect-recovery lifecycle regression coverage (2026-12-15)
+
+- CI run #912 (run ID 49501773631, head `cb2ddbe5ac4d0d353adb0eb8c640483436632801`) completed successfully: Windows Python regression tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation all passed. Release publishing was skipped as expected for a non-tag event.
+- Added a focused Flutter regression verifying that a recovered peer can later enter a new disconnect grace window, alongside cancellation, single-expiry, permanent disposal, and invalid-duration coverage.
+- The expanded mobile lifecycle test suite is committed for the next branch-head CI run; its validation is pending. This tests the extracted disconnect-recovery policy, not a live WebRTC device/network reconnect.
+
+## CI #913 and authenticated ICE restart protocol specification (2026-12-15)
+
+- CI run #913 (run ID 49505344059, head `3dc35780e176db14d46729952454ae0958ffbeb0`) completed successfully: Windows Python regression tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator validation all passed. Release publishing was skipped as expected for a non-tag event.
+- The added `RemoteDisconnectRecovery` regression suite is therefore CI-validated. It verifies grace-window cancellation, one-shot expiry, a fresh grace window after recovery, disposal, and invalid duration. It does not simulate live WebRTC reconnection.
+- Added `docs/REMOTE_ICE_RESTART_PROTOCOL.md` specifying generation-bound signed offers/answers/candidates, single-pending-negotiation state, stale-message rejection, authorization rechecks, bounded candidate queues, timeout/failure behavior, and runtime/deployment acceptance gates.
+- This is a protocol specification only. ICE restart/reconnect is not implemented or enabled. The next implementation step is to verify the pinned Flutter WebRTC and aiortc runtimes' ICE-restart semantics, then add generation-bound signaling and deterministic tests without weakening the existing fail-closed lifecycle.
+
+## Runtime compatibility verification (2026-12-15)
+
+- Verified the pinned mobile dependency `flutter_webrtc ^1.7.0`: its documented `RTCPeerConnection.restartIce()` API requests fresh ICE gathering; the next offer is expected to carry replacement ICE credentials. The plugin's 1.7.0 release notes are at https://pub.dev/packages/flutter_webrtc/changelog.
+- Verified the pinned desktop dependency `aiortc==1.17.2` against its tagged source. `RTCPeerConnection.createOffer()` accepts no ICE-restart options and the class exposes no `restartIce()` API. Its `RTCIceGatherer.gather()` only gathers while the gatherer is in the `new` state, and `RTCIceTransport.start()` creates a one-time start event and does not restart an already-started transport. See https://github.com/aiortc/aiortc/blob/1.17.2/src/aiortc/rtcpeerconnection.py and https://github.com/aiortc/aiortc/blob/1.17.2/src/aiortc/rtcicetransport.py.
+- Result: the current Flutter side has a restart API, but the pinned aiortc desktop side does not provide a supported ICE-restart lifecycle. Generation-bound signaling alone cannot make the desktop ICE agent restart. Do not implement a fake restart by reusing SDP, mutating private aiortc internals, or silently replacing the peer connection while claiming continuity.
+- Next technical decision: evaluate a maintained desktop WebRTC runtime with explicit ICE-restart support or a reviewed upstream aiortc implementation; prototype a real two-peer restart test before integrating generation state. Until then, keep the current 8-second bounded disconnect cleanup and mark automatic ICE restart as blocked by runtime capability.
+- Current PR #92 head `dd5f08856c8240742c06c97cf879bd3415eb89ad` has green CI run 49507616435: Windows Python tests, Flutter Analyze/tests, Android APK, and unsigned iOS Simulator build all succeeded. GitHub Release publishing was skipped as expected for a non-tag run. This validates the current branch head, not live TURN or separate-NAT acceptance.
+
+## Keycloak OIDC verified-actor foundation (2026-12-15)
+
+- Added a provider-neutral, Keycloak-compatible OIDC JWT verifier for the API boundary. It accepts only RS256 signatures backed by an issuer-origin HTTPS JWKS endpoint, enforces exact issuer/audience, required subject/issued-at/expiry claims, bounded clock skew and token lifetime, and rejects duplicate JSON keys, non-canonical base64url, unknown key IDs, unsupported token headers, redirects, oversized JWKS responses, and weak RSA keys.
+- JWKS caching is bounded and an unknown key ID triggers one refresh; stale keys are not used after fetch failure. The default fetcher uses the platform TLS trust store and rejects redirects. Tests inject a deterministic JWKS loader and clock.
+- Returns a minimal immutable verified actor (issuer, subject, and optional verified email/display name). It intentionally does not trust workspace IDs, roles, permissions, or approval claims from the token; those must be resolved by the application authorization store.
+- Added contract/security tests for valid tokens, invalid signatures, algorithm confusion, issuer/audience/expiry/not-before/issued-at failures, key rotation, duplicate keys, malformed JWKS, weak keys, and invalid configuration. Added the suite to Windows CI.
+- This is an identity-verification primitive only. It is not yet wired to Keycloak deployment/configuration, workspace membership/RBAC, approval records, scanner admission, or admin UI. Live issuer/JWKS acceptance remains blocked until owner-provided Keycloak configuration is available.
+- Branch-head CI is pending; do not mark this milestone validated until Windows Python, Flutter Analyze/tests, Android, and iOS Simulator jobs pass.
+
+
+## Human Bearer authentication API boundary (2026-12-15)
+
+- Added a separate human Bearer-token authentication dependency in `mobile_api/human_auth.py`; it is intentionally independent from paired mobile-device credentials and remote-session tickets.
+- OIDC issuer, audience, and same-origin JWKS URI are read from protected environment configuration. Missing or invalid configuration returns HTTP 503; malformed, invalid, expired, or unverifiable Bearer tokens return a normalized HTTP 401 with a Bearer challenge.
+- Added `GET /identity/me` as the first API route using the verifier. It returns only the verified issuer, subject, verified email, and display name. Token-supplied workspace, roles, groups, permissions, and approval claims are not returned or trusted.
+- Added focused tests for missing/malformed/oversized Bearer headers, missing/invalid OIDC configuration, verified actor projection, and normalized token rejection. Added the tests to Windows CI.
+- This is an authenticated identity endpoint, not a login/session implementation. Authorization-code login, state/nonce/PKCE callback validation, encrypted refresh-token storage, logout/revocation, workspace membership, RBAC, approval records, and scanner admission remain separate milestones. Existing mobile routes and WebSocket authentication are unchanged.
+- CI #917 (run ID 49564057706, head `b721d8cb0810ae3116e4ecf82964c9a009f6eecf`) completed with Windows Python tests passing. Flutter Analyze and all 66 Flutter tests passed. Android APK packaging failed while Maven Central returned HTTP 429 for Kotlin artifacts; the iOS job was cancelled after the workflow failure. Treat the OIDC verifier as Python-validated, but the full cross-platform CI gate remains open.
+- Human Bearer API integration and its new tests are committed for branch-head validation; do not mark this milestone complete until the new Windows test suite and the full mobile CI jobs pass.
+
+## Human workspace directory and RBAC foundation (2026-12-16)
+
+- Added `security/workspace_authorization.py`, a separate encrypted workspace directory keyed by the verified OIDC issuer + subject (hashed for internal actor keys). Workspace creation grants the creator owner membership; roles are resolved only from the encrypted server-side store, never from token claims or request payloads.
+- Added explicit owner/admin/security_admin/operator/viewer permission matrices for workspace administration, security approvals, scanner jobs, CRM, and marketing. Unknown permissions, missing membership, revoked membership, malformed identity, and store corruption deny access.
+- Added workspace member add/revoke/list operations, last-owner protection, bounded audit records, AES-GCM encrypted-at-rest persistence, symlink checks, bounded store size, and OS process locking for updates.
+- Added focused tests for encryption, identity binding, role permissions, cross-workspace isolation, revocation, role escalation rejection, last-owner protection, audit/member visibility, and tamper failure. Added the suite to Windows CI.
+- This is the authorization-store foundation only. The human login/callback/session flow, API administration endpoints/UI, explicit approval ledger, scanner admission/isolated scanner workers, and wiring CRM/marketing/scanner operations to this authority are not yet complete. Existing mobile-device RBAC remains separate. No scanner implementation was found in the current repository tree; scanner capability must be introduced as a separately isolated subsystem rather than inferred from plugin workers.
+- CI validation is pending for this commit; no release gate is marked complete.
+
+## Workspace RBAC CI correction (2026-12-16)
+
+- First CI run for the workspace RBAC commit: Windows Python regression suite reported 685 passed / 2 failed; Flutter Analyze/tests, Android APK, and iOS Simulator validation passed.
+- Both failures were test expectation defects, not runtime authorization bypasses: owner promotion is intentionally rejected as invalid input (`ValueError`), and the viewer role intentionally includes `workspace.members.read`. Updated the tests to assert the documented role contract and verify that an operator without member-read permission is denied.
+- Re-run full CI before treating this foundation as validated. No application behavior was relaxed to make tests pass.
