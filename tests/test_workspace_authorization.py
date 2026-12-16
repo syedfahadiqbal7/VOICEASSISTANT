@@ -72,7 +72,7 @@ def test_only_owner_or_admin_can_manage_members_and_last_owner_is_protected(tmp_
         member_issuer=ISSUER, member_subject="admin-sub", role="admin")
     store.add_member(issuer=ISSUER, subject="admin-sub", workspace_id=wid,
         member_issuer=ISSUER, member_subject="second-owner-sub", role="viewer")
-    with pytest.raises(WorkspaceAuthorizationError):
+    with pytest.raises(ValueError):
         store.add_member(issuer=ISSUER, subject="admin-sub", workspace_id=wid,
             member_issuer=ISSUER, member_subject="third-sub", role="owner")
 
@@ -102,11 +102,14 @@ def test_store_corruption_or_missing_encryption_key_never_grants_access(tmp_path
             workspace_id=workspace["workspace_id"], permission="workspace.read")
 
 
-def test_membership_audit_is_bounded_and_member_list_requires_permission(tmp_path, monkeypatch):
+def test_membership_audit_is_recorded_and_member_list_requires_permission(tmp_path, monkeypatch):
     store = _store(tmp_path, monkeypatch)
     workspace = _workspace(store)
     store.add_member(issuer=ISSUER, subject="owner-sub", workspace_id=workspace["workspace_id"],
         member_issuer=ISSUER, member_subject="viewer-sub", role="viewer")
     assert len(store.list_members(issuer=ISSUER, subject="owner-sub", workspace_id=workspace["workspace_id"])) == 2
+    assert len(store.list_members(issuer=ISSUER, subject="viewer-sub", workspace_id=workspace["workspace_id"])) == 2
+    store.add_member(issuer=ISSUER, subject="owner-sub", workspace_id=workspace["workspace_id"],
+        member_issuer=ISSUER, member_subject="operator-sub", role="operator")
     with pytest.raises(WorkspaceAuthorizationError):
-        store.list_members(issuer=ISSUER, subject="viewer-sub", workspace_id=workspace["workspace_id"])
+        store.list_members(issuer=ISSUER, subject="operator-sub", workspace_id=workspace["workspace_id"])

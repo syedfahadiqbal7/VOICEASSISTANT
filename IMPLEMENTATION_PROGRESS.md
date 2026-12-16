@@ -328,3 +328,9 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Added focused tests for encryption, identity binding, role permissions, cross-workspace isolation, revocation, role escalation rejection, last-owner protection, audit/member visibility, and tamper failure. Added the suite to Windows CI.
 - This is the authorization-store foundation only. The human login/callback/session flow, API administration endpoints/UI, explicit approval ledger, scanner admission/isolated scanner workers, and wiring CRM/marketing/scanner operations to this authority are not yet complete. Existing mobile-device RBAC remains separate. No scanner implementation was found in the current repository tree; scanner capability must be introduced as a separately isolated subsystem rather than inferred from plugin workers.
 - CI validation is pending for this commit; no release gate is marked complete.
+
+## Workspace RBAC CI correction (2026-12-16)
+
+- First CI run for the workspace RBAC commit: Windows Python regression suite reported 685 passed / 2 failed; Flutter Analyze/tests, Android APK, and iOS Simulator validation passed.
+- Both failures were test expectation defects, not runtime authorization bypasses: owner promotion is intentionally rejected as invalid input (`ValueError`), and the viewer role intentionally includes `workspace.members.read`. Updated the tests to assert the documented role contract and verify that an operator without member-read permission is denied.
+- Re-run full CI before treating this foundation as validated. No application behavior was relaxed to make tests pass.
