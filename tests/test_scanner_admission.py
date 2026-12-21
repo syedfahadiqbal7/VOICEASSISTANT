@@ -91,7 +91,6 @@ def test_scanner_admission_fails_closed_without_isolated_executor(tmp_path, monk
     with pytest.raises(ScannerAdmissionError, match="isolated"):
         service.submit(issuer=ISSUER, subject="requester", workspace_id=wid,
             scanner_id="source_scan", target=TARGET, approval_id=approval_id)
-    assert service.run_next if True else False
 
 
 def test_same_user_process_executor_is_rejected(tmp_path, monkeypatch):
@@ -114,16 +113,19 @@ def test_unknown_scanner_and_modified_scanner_source_are_rejected(tmp_path, monk
 
 def test_revoked_submitter_is_cancelled_before_worker_execution(tmp_path, monkeypatch):
     workspaces, approvals, service, executor, wid = _setup(tmp_path, monkeypatch)
-    # Add a second owner so requester membership can be revoked safely.
     workspaces.add_member(issuer=ISSUER, subject="requester", workspace_id=wid,
-        member_issuer=ISSUER, member_subject="backup-owner", role="admin")
-    # Promote not supported; use admin to retain membership management, but requester remains owner.
-    approval_id = _approved_request(approvals, wid)
-    job = service.submit(issuer=ISSUER, subject="requester", workspace_id=wid,
-        scanner_id="source_scan", target=TARGET, approval_id=approval_id)
-    # Revoking the job submitter's membership invalidates queued execution.
-    workspaces.remove_member(issuer=ISSUER, subject="backup-owner", workspace_id=wid,
-        member_issuer=ISSUER, member_subject="requester")
+        member_issuer=ISSUER, member_subject="operator-sub", role="operator")
+    request = approvals.create_request(issuer=ISSUER, subject="operator-sub",
+        workspace_id=wid, action="scanner.scan.execute", target=TARGET,
+        required_permission="scanner.jobs.submit", required_approvals=2)
+    approvals.decide(issuer=ISSUER, subject="approver-one",
+        request_id=request["id"], decision="approve")
+    approvals.decide(issuer=ISSUER, subject="approver-two",
+        request_id=request["id"], decision="approve")
+    job = service.submit(issuer=ISSUER, subject="operator-sub", workspace_id=wid,
+        scanner_id="source_scan", target=TARGET, approval_id=request["id"])
+    workspaces.remove_member(issuer=ISSUER, subject="requester", workspace_id=wid,
+        member_issuer=ISSUER, member_subject="operator-sub")
     cancelled = service.run_next()
     assert cancelled["job_id"] == job["job_id"]
     assert cancelled["status"] == "cancelled"
