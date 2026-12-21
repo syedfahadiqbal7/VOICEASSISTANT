@@ -334,3 +334,15 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - First CI run for the workspace RBAC commit: Windows Python regression suite reported 685 passed / 2 failed; Flutter Analyze/tests, Android APK, and iOS Simulator validation passed.
 - Both failures were test expectation defects, not runtime authorization bypasses: owner promotion is intentionally rejected as invalid input (`ValueError`), and the viewer role intentionally includes `workspace.members.read`. Updated the tests to assert the documented role contract and verify that an operator without member-read permission is denied.
 - Re-run full CI before treating this foundation as validated. No application behavior was relaxed to make tests pass.
+
+
+## Encrypted workspace approval ledger (2026-12-21)
+
+- Added `security/approval_ledger.py`, an encrypted, bounded, OS-file-locked ledger for workspace-scoped human approvals. Approval records persist no raw target value; they retain a SHA-256 target fingerprint and an explicit workspace/action/permission scope.
+- Approval requests require a currently authorized workspace member and a valid action permission. Expiry is bounded to 60–3600 seconds; the number of distinct required approvers is bounded to 1–3 (default two).
+- Every approval/rejection and consumption re-checks current workspace RBAC. The requester cannot approve or reject their own request; one actor cannot decide twice; rejection is terminal; revoked approvers lose decision rights immediately.
+- Consumption is one-time and requires an exact workspace, action, target, and current requested permission match. Expired, pending, rejected, mismatched, or already-consumed records fail closed.
+- Added tests for two-person approval, self-approval prevention, exact scope/target binding, terminal rejection, revoked approver denial, encrypted persistence/tamper failure, and request bounds. Added the suite to Windows CI.
+- This is a ledger foundation, not yet an application approval API/UI or scanner admission gate. No scanner job can be submitted through this ledger alone; the next milestone must create a fail-closed scanner admission boundary that consumes an approval immediately before enqueueing an isolated job. CRM/marketing write/send operations are not yet wired to this ledger.
+- The workspace RBAC foundation was validated by CI run #920 (run ID 49813414846, commit `782ded0c7432d4399d6efb4c7ac52cc494a21d51`): Windows Python tests, Flutter Analyze/tests, Android APK build, and unsigned iOS Simulator build all passed.
+- Approval ledger implementation, tests, and CI workflow inclusion are committed on the active PR branch. Branch-head CI validation is pending; do not mark this milestone validated until the full workflow succeeds.
