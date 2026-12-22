@@ -160,3 +160,14 @@ def test_unverified_email_is_not_returned():
     private, jwk = _keypair()
     actor = _verifier(jwk).verify(_token(private, {"email_verified": False}))
     assert actor.email is None
+
+
+def test_expected_nonce_is_required_and_compared_for_login_tokens():
+    private, jwk = _keypair()
+    verifier = _verifier(jwk)
+    with pytest.raises(OIDCVerificationError, match="nonce"):
+        verifier.verify(_token(private), expected_nonce="transaction-nonce")
+    token = _token(private, {"nonce": "transaction-nonce"})
+    assert verifier.verify(token, expected_nonce="transaction-nonce").subject == "user-123"
+    with pytest.raises(OIDCVerificationError, match="nonce"):
+        verifier.verify(token, expected_nonce="different-nonce")
