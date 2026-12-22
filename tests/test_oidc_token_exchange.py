@@ -45,6 +45,7 @@ def _config(**overrides):
         "issuer": ISSUER,
         "token_endpoint": ISSUER + "/protocol/openid-connect/token",
         "client_id": "voiceassistant-web",
+        "redirect_uri": "https://app.example.test/callback",
     }
     values.update(overrides)
     return OIDCTokenEndpointConfiguration(**values)
@@ -81,6 +82,7 @@ def test_exchange_posts_code_pkce_and_client_credentials_without_redirect():
     {},
     {"id_token": ""},
     {"id_token": "id", "access_token": "access"},
+    {"id_token": "id", "access_token": "access", "token_type": []},
     {"id_token": "id", "expires_in": True},
     {"id_token": "id", "refresh_token": "x" * 17000},
 ])
@@ -97,6 +99,7 @@ def test_exchange_rejects_invalid_token_responses(payload):
     {"code": "bad\ncode"},
     {"code_verifier": "short"},
     {"redirect_uri": "http://app.example.test/callback"},
+    {"redirect_uri": "https://attacker.example/callback"},
 ])
 def test_exchange_rejects_invalid_request_inputs(kwargs):
     values = {"code": "valid-code", "code_verifier": "v" * 64,
