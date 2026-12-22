@@ -1,4 +1,5 @@
 name: CI and Release
+# OIDC login transaction regressions are included in the Windows security suite.
 
 # Keep only the newest validation run for a PR/branch; avoid stale queued builds.
 concurrency:
