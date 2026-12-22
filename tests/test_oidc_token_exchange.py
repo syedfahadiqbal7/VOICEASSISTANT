@@ -45,7 +45,7 @@ def _config(**overrides):
         "issuer": ISSUER,
         "token_endpoint": ISSUER + "/protocol/openid-connect/token",
         "client_id": "voiceassistant-web",
-        "redirect_uri": "https://app.example.test/callback",
+        "redirect_uri": "https://app.example.test/identity/callback",
     }
     values.update(overrides)
     return OIDCTokenEndpointConfiguration(**values)
@@ -90,7 +90,7 @@ def test_exchange_rejects_invalid_token_responses(payload):
     opener = _Opener(json.dumps(payload).encode())
     with pytest.raises(OIDCTokenExchangeError):
         exchange_authorization_code(
-            _config(), code="code", redirect_uri="https://app.example.test/callback",
+            _config(), code="code", redirect_uri="https://app.example.test/identity/callback",
             code_verifier="v" * 64, opener=opener,
         )
 
