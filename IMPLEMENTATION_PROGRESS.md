@@ -502,3 +502,11 @@ Implement refresh-token renewal and provider revocation/logout with bounded HTTP
 - CI run #944 (ID `51038529920`) on commit `2568c63a9856aa80be7297cefd45e465a2f3c4cc` initially ended `failure` because the unsigned iOS Simulator job was `cancelled`; Windows Python tests and Flutter/Android build both passed. The iOS job was explicitly re-run (job ID `157580465185`); its replacement job is queued. This is not a green CI run.
 - The OIDC browser-route milestone and this documentation-only reconciliation remain unvalidated by a complete green CI run. Do not start the next implementation milestone until all required CI jobs pass.
 - Current branch remains PR #92 open/draft, not merged, not deployed.
+
+
+## CI retry update (2026-12-22)
+
+- Rechecked branch-head CI run #945 (ID `51076118155`, commit `f94852bc8ec237e058ae1b3d7f8786782494ad97`). Windows Python tests and Flutter validation/Android build passed; the unsigned iOS Simulator job completed as `cancelled`, so the workflow conclusion is `failure`. Release publishing was skipped as expected.
+- Explicitly requested another run of the cancelled iOS job (job ID `157708928192`); GitHub accepted the retry request. Its completion has not yet been verified.
+- This confirms the browser OIDC route integration and the audit documentation are not yet validated by a fully successful branch-head CI run. Do not start the next implementation milestone until the iOS job and all other required checks pass.
+- PR #92 remains open/draft, unmerged and undeployed. Active branch remains `feature/short-lived-turn-credentials`.
