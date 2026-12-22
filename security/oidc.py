@@ -6,6 +6,7 @@ approval decisions must be resolved separately from trusted application storage.
 from __future__ import annotations
 
 import base64
+import hmac
 import json
 import math
 import re
