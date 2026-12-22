@@ -366,3 +366,14 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Scanner admission, encrypted job queue, one-time approval consumption, AppContainer executor boundary, and the associated regression tests are now CI-validated. This does not mean a production scanner engine, configured scanner definition, or scanner admin UI exists; those remain outstanding.
 - PR #92 remains open and draft; no merge or deployment was performed.
 - Next milestone selected: implement the human OIDC authorization-code login/session lifecycle. Scope begins with a repository audit of the existing API/auth boundaries, then a minimal provider-neutral authorization-code + state/nonce/PKCE flow with strict callback validation and encrypted server-side session/refresh-token storage only where supported by the current application architecture. Logout/revocation and focused tests are included. Do not trust workspace/role claims from tokens, expose refresh tokens to clients, or weaken existing Bearer verification. If an essential deployment contract (for example, redirect URI/client configuration or a secure session-cookie policy) is absent, implement only the safe configurable foundation and document the deployment acceptance dependency rather than guessing.
+
+
+## OIDC authorization-code transaction foundation (2026-12-22)
+
+- Started the next security milestone after scanner admission CI #929 passed on attempt 2.
+- Added `security/oidc_login.py` with strict HTTPS/issuer-origin/client/redirect/scope/TTL configuration validation and a bounded, expiring, process-local authorization transaction store.
+- Authorization requests use response_type=code, opaque state, nonce, and PKCE S256. The raw state is returned only to the initiating caller; the store retains only its SHA-256 digest plus the nonce and verifier required by the backend callback.
+- Callback processing requires exactly one authorization code or provider error, validates bounded printable code input, consumes state exactly once, rejects unknown/expired/replayed state, and consumes state on provider denial. Pending transactions are bounded and restart-invalidated.
+- Added regression tests for S256 challenge construction, nonce/state binding, one-time callback consumption, callback error handling, replay, expiry, capacity, and unsafe configuration. Added the suite to the Windows CI command.
+- Scope limitation: this is a transaction primitive only. It does not yet expose login/callback HTTP routes, exchange authorization codes, validate the returned ID-token nonce, persist encrypted refresh tokens, issue secure browser sessions, or implement logout/revocation. Do not advertise interactive login as available. Those are the next integration steps.
+- Branch-head CI validation for this new transaction module and tests is pending. The scanner admission milestone remains validated by CI #929 attempt 2.
