@@ -493,3 +493,12 @@ Implement refresh-token renewal and provider revocation/logout with bounded HTTP
 - CI run #943 (ID `51036083508`) is not yet complete: Windows Python tests passed; Flutter validation + Android build passed; unsigned iOS Simulator job remains queued. Do not call this run green until all required jobs complete successfully.
 - PR #92 remains open/draft; no merge or deployment.
 - Next implementation milestone after full CI success: OIDC token refresh/rotation and provider revocation semantics. Before implementation, inspect provider discovery/revocation contracts, session-store concurrency and transaction persistence, then add replay-safe rotation tests. If CI fails, fix that failure first.
+
+
+## Audit correction and CI retry status (2026-12-22 17:58 +04:00)
+
+- Re-read the complete `DECEMBER_2026_COMPLETION_PLAN.md` (78 lines). Its release gates, not feature-level code presence alone, determine completion.
+- Reconfirmed that `MASTER_IMPLEMENTATION_PLAN.md` is absent from the active branch tree and the supplied `voice_assistant.zip`. The December completion plan is the available scope baseline; this audit must not be represented as a review of the missing master plan.
+- CI run #944 (ID `51038529920`) on commit `2568c63a9856aa80be7297cefd45e465a2f3c4cc` initially ended `failure` because the unsigned iOS Simulator job was `cancelled`; Windows Python tests and Flutter/Android build both passed. The iOS job was explicitly re-run (job ID `157580465185`); its replacement job is queued. This is not a green CI run.
+- The OIDC browser-route milestone and this documentation-only reconciliation remain unvalidated by a complete green CI run. Do not start the next implementation milestone until all required CI jobs pass.
+- Current branch remains PR #92 open/draft, not merged, not deployed.
