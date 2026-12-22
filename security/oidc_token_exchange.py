@@ -22,6 +22,7 @@ class OIDCTokenEndpointConfiguration:
     issuer: str
     token_endpoint: str
     client_id: str
+    redirect_uri: str
     client_secret: str | None = None
     timeout_seconds: float = 5.0
 
@@ -31,7 +32,7 @@ class OIDCTokenEndpointConfiguration:
                     or urlsplit(value).scheme != "https"
                     or not urlsplit(value).hostname
                     or urlsplit(value).username or urlsplit(value).password
-                    or urlsplit(value).fragment):
+                    or urlsplit(value).fragment or urlsplit(value).query):
                 raise ValueError(f"OIDC {label} must be a valid HTTPS URL")
         issuer = urlsplit(self.issuer)
         endpoint = urlsplit(self.token_endpoint)
@@ -39,6 +40,11 @@ class OIDCTokenEndpointConfiguration:
             raise ValueError("OIDC token endpoint must use the configured issuer origin")
         if not isinstance(self.client_id, str) or not self.client_id.strip() or len(self.client_id) > 256:
             raise ValueError("OIDC client ID must be a non-empty string up to 256 characters")
+        redirect = urlsplit(self.redirect_uri) if isinstance(self.redirect_uri, str) else None
+        if (redirect is None or redirect.scheme != "https" or not redirect.hostname
+                or redirect.username or redirect.password or redirect.fragment or redirect.query
+                or len(self.redirect_uri) > 2048):
+            raise ValueError("OIDC redirect URI must be a fixed HTTPS URL without query or fragment")
         if self.client_secret is not None and (
             not isinstance(self.client_secret, str) or not self.client_secret or len(self.client_secret) > 4096
         ):
@@ -91,11 +97,8 @@ def exchange_authorization_code(
         c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~" for c in code_verifier
     ):
         raise OIDCTokenExchangeError("OIDC PKCE verifier is invalid")
-    parsed_redirect = urlsplit(redirect_uri) if isinstance(redirect_uri, str) else None
-    if (parsed_redirect is None or parsed_redirect.scheme != "https" or not parsed_redirect.hostname
-            or parsed_redirect.username or parsed_redirect.password or parsed_redirect.fragment
-            or len(redirect_uri) > 2048):
-        raise OIDCTokenExchangeError("OIDC redirect URI must be HTTPS")
+    if redirect_uri != configuration.redirect_uri:
+        raise OIDCTokenExchangeError("OIDC redirect URI does not match the configured callback")
     fields = {
         "grant_type": "authorization_code",
         "client_id": configuration.client_id,
@@ -146,6 +149,7 @@ def exchange_authorization_code(
     expires = payload.get("expires_in")
     if expires is not None and (type(expires) is not int or not 1 <= expires <= 86400):
         raise OIDCTokenExchangeError("OIDC token expiry is invalid")
-    if access is not None and payload.get("token_type", "").lower() != "bearer":
+    token_type = payload.get("token_type")
+    if access is not None and (not isinstance(token_type, str) or token_type.lower() != "bearer"):
         raise OIDCTokenExchangeError("OIDC access token type is unsupported")
     return OIDCTokenResponse(id_token, access, refresh, expires)
