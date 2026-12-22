@@ -419,3 +419,77 @@ Implement the FastAPI OIDC login/callback/session/logout routes on top of the tr
 
 ### Next milestone
 Implement refresh-token renewal and provider revocation/logout with bounded HTTPS requests, token rotation persistence, replay-safe session updates, and focused tests. First inspect provider support and define failure semantics; keep local logout fail-closed if durable revocation cannot be committed.
+
+
+## Master-plan reconciliation and completed/remaining audit (2026-12-22)
+
+### Source-of-truth clarification
+
+- The exact file `MASTER_IMPLEMENTATION_PLAN.md` is not present in the active branch tree, the repository default branch search, or the supplied `voice_assistant.zip` (the uploaded ZIP is an older 12 November snapshot and contains neither the current plan nor current progress file).
+- The repository's authoritative current scope document is `DECEMBER_2026_COMPLETION_PLAN.md` (31 December 2026 release-candidate target). This audit uses that document together with the live branch tree and this progress file. Do not treat the missing `MASTER_IMPLEMENTATION_PLAN.md` as reviewed.
+- Plan sections A/B/C below map to Remote connectivity, Identity/authorization/scanner admission, and Sales & Marketing respectively. Status means code/test evidence in the branch; live provider/infrastructure gates remain separate.
+
+### Completed or substantially implemented
+
+#### A. Remote connectivity and secure command channel
+
+- Authenticated remote-session tickets, signed signaling relay, device/session binding, rate limits, expiry/revocation checks, and authenticated ICE configuration endpoint.
+- Coturn deployment scaffold, strict config validation, bounded device-bound short-lived TURN credentials, and deployment documentation.
+- Mobile Flutter WebRTC offerer/DataChannel transport and desktop aiortc peer/signaling attachment.
+- Signed X25519 handshake and AES-256-GCM directional framing integrated into DataChannel, including encrypted finish/ack exchange, replay protection, serialized message processing, timeout, and bounded disconnect cleanup.
+- Deterministic in-process peer/crypto/handshake and lifecycle regression coverage exists in CI history.
+- **Not a production connectivity completion:** current code has no proven ICE restart because pinned aiortc 1.17.2 lacks a supported restart API. The 8-second disconnect cleanup is not automatic reconnection.
+
+#### B. Identity, authorization, and scanner admission
+
+- Strict RS256 OIDC/JWKS verified-actor primitive and separate human Bearer API authentication boundary.
+- Encrypted workspace directory with server-side owner/admin/security_admin/operator/viewer permission matrices, membership revocation, audit history, and fail-closed authorization.
+- Encrypted, bounded, one-time human approval ledger with distinct-approver and exact action/target binding.
+- Scanner admission/queue foundation consumes exact approval before enqueue, rechecks workspace RBAC before execution, encrypts job data, and supports leases/recovery.
+- Windows AppContainer scanner executor adapter fails closed without isolation; no same-user fallback.
+- OIDC authorization-code transaction, PKCE S256, state/nonce, token exchange, ID-token nonce verification, encrypted server-side session store, and FastAPI login/callback/session/logout routes have been implemented.
+- **Current browser-login integration is awaiting full branch-head CI #943.** Do not mark it complete until the iOS Simulator job also passes.
+
+#### C. Sales & Marketing foundations
+
+- Encrypted workspace-scoped CRM store for companies, contacts, leads, duplicate identities, and deterministic explainable lead qualification factors.
+- Apollo API-key adapter with bounded discovery/enrichment calls and opt-in credit spending; bounded preview/import workflow validates fresh selected person IDs and imports only records with valid email.
+- HubSpot CRM API adapter with bounded safe requests and explicit write confirmation.
+- HubSpot OAuth authorization-code/refresh token handling and encrypted workspace credential store; token rotation persistence and remote refresh-token revocation/safe disconnect have code and contract tests.
+- HubSpot sync service can preview or explicitly push local companies/contacts to HubSpot, with duplicate ambiguity handling and safe association lookup. This is one-way local-to-HubSpot sync, not bidirectional synchronization.
+- Automated unit/contract tests and workspace isolation tests exist for the implemented foundations. Live Apollo and HubSpot portal acceptance has not been performed because credentials/portal configuration are not available.
+
+### Remaining work against DECEMBER_2026_COMPLETION_PLAN.md
+
+#### A. Remote connectivity — incomplete release gate
+
+1. ICE restart/renegotiation/reconnect: blocked by the pinned desktop aiortc runtime's missing supported ICE-restart API; evaluate a maintained runtime or reviewed alternative and prove a two-peer restart before implementing generation-bound signaling.
+2. TURN credential refresh and robust session-expiry/revocation propagation through active peer/data-channel lifecycle need end-to-end verification.
+3. Provision Coturn public host/IP, DNS, TLS, firewall/relay ports, and protected shared secret; run live allocation checks.
+4. Run real Windows desktop + physical mobile tests across independent networks, including forced TURN. No separate-NAT/forced-relay acceptance evidence exists.
+
+#### B. Identity, authorization, scanner — incomplete release gate
+
+1. Configure and validate a real Keycloak issuer/client/redirect/JWKS deployment; run end-to-end login and token lifecycle acceptance.
+2. Add token refresh/rotation and provider-side revocation/back-channel logout; current OIDC logout only revokes the local session. Pending login transactions are process-local, so multi-worker deployment needs a shared transaction store.
+3. Wire verified human identity and workspace RBAC to all protected API operations; add workspace/member/role administration APIs and admin UI. A permission store is not proof that every feature uses it.
+4. Wire approval ledger checks to CRM/marketing writes, campaign scheduling/sending, and all other sensitive actions.
+5. Add a real scanner engine/default scanner definition, operator registration/admin APIs/UI, scan-result schema/retention, and operational policies. Current AppContainer adapter is an isolation boundary, not a production scanner product.
+
+#### C. Sales & Marketing — incomplete release gate
+
+1. Complete Apollo live authentication/provider acceptance, configurable filters, enrichment policy, retries/rate-limit handling, durable import jobs, and CRM/UI wiring.
+2. Complete HubSpot live OAuth/provider acceptance and application identity/RBAC wiring.
+3. Implement true bidirectional HubSpot synchronization: inbound changes/webhooks with signature verification, field mapping, conflict policy, idempotency, retry/backoff/dead-letter handling, and persisted external-ID mappings.
+4. Implement campaign create/draft/review/approval/schedule/execute lifecycle with durable execution ledger and audit. Existing `plugins/campaign_launch_skill.py` only reports a fixed web-search/checklist plan; it is not a functional campaign engine and must not be counted as completed marketing automation.
+5. Implement follow-up task generation/execution, unsubscribe and suppression list enforcement at the final send boundary, and tests proving suppressed contacts cannot receive campaigns.
+6. Implement sales pipeline, revenue attribution, campaign and marketing analytics reconciled against CRM/provider source records.
+7. Add user-facing CRM/marketing UI and API routes, workspace/RBAC/approval wiring, and full workflow end-to-end tests.
+8. Complete the ten-item Sales & Marketing release gate with real provider acceptance evidence. Mocked contract tests alone do not satisfy the live integration gate.
+
+### Current CI and branch status at this audit
+
+- OIDC browser route integration commit: `3df9ce24350e15e12d0e1948ce63ab162d511d52`.
+- CI run #943 (ID `51036083508`) is not yet complete: Windows Python tests passed; Flutter validation + Android build passed; unsigned iOS Simulator job remains queued. Do not call this run green until all required jobs complete successfully.
+- PR #92 remains open/draft; no merge or deployment.
+- Next implementation milestone after full CI success: OIDC token refresh/rotation and provider revocation semantics. Before implementation, inspect provider discovery/revocation contracts, session-store concurrency and transaction persistence, then add replay-safe rotation tests. If CI fails, fix that failure first.
