@@ -392,7 +392,7 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 
 ## Encrypted OIDC browser-session storage foundation (2026-12-22)
 
-- After corrected CI run #51019061665 passed on the exact PR head, began the next bounded milestone: encrypted server-side browser-session persistence.
+- After corrected CI run #51019061665 passed on the exact PR head, implemented encrypted server-side browser-session persistence. The milestone is now CI-validated by run #51031381795 (commit `d13d529fd41d271ba997bd3ca4800ef9036b9afe`): Windows Python, Flutter/Android, and unsigned iOS Simulator jobs all passed.
 - Added `security/oidc_sessions.py`: opaque high-entropy session cookie values are returned once while only their SHA-256 digests are persisted. Session records (verified issuer/subject, optional profile fields, refresh token, creation time and expiry) are encrypted with the existing authenticated local data-protection layer.
 - Added bounded storage (10,000 sessions / 8 MiB), 12-hour maximum lifetime, strict record validation, expiry pruning, symlink checks, atomic writes, and cross-process OS file locking. Corrupt or unavailable encrypted storage fails closed. Logout can revoke a single opaque session ID; no token is exposed by this storage API except to trusted server-side callers.
 - Added regression tests for encrypted-at-rest storage, absence of raw cookie/identity/refresh-token bytes in the file, recreation persistence, revocation, expiry, bounds, and tamper failure. Added the suite to the Windows CI security regression command.
@@ -401,3 +401,21 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 
 ### Next milestone
 Implement the FastAPI OIDC login/callback/session/logout routes on top of the transaction, token-exchange, verifier and encrypted session-store primitives. Use a fixed HTTPS redirect URI and Secure/HttpOnly/SameSite cookie policy, reject cross-origin state-changing requests, bind callback state to the initiating browser where feasible, and preserve existing Bearer authentication. Do not expose ID/access/refresh tokens to browser responses. Add focused route tests before CI validation.
+
+
+## FastAPI OIDC browser login and session lifecycle (2026-12-22)
+
+- Started only after encrypted session storage passed all three CI jobs in run #51031381795 on commit `d13d529fd41d271ba997bd3ca4800ef9036b9afe`.
+- Added `mobile_api/oidc_browser.py` and included its router in the existing FastAPI app:
+  - `GET /identity/login` validates explicit OIDC configuration and redirects to the provider using the existing state/nonce/PKCE transaction.
+  - The login flow cookie is random, short-lived, Secure, HttpOnly, SameSite=Lax, scoped to `/identity`; callback state is additionally bound to this initiating browser cookie.
+  - `GET /identity/callback` rejects duplicate/missing parameters, consumes state once, exchanges the code with PKCE, verifies the RS256 ID token and expected nonce, then persists the verified actor and refresh token in encrypted server-side storage.
+  - `GET /identity/session` returns verified actor identity only. `POST /identity/logout` checks the exact configured HTTPS Origin, revokes the local server-side session, and clears the Secure/HttpOnly cookie.
+  - Browser responses never contain ID/access/refresh tokens. Responses use no-store/no-referrer policy. Existing Bearer `/identity/me` behavior is untouched.
+- Added focused FastAPI route tests for redirect/PKCE, cookie attributes, browser-binding enforcement, token non-disclosure, session retrieval, logout/revocation, cross-origin logout rejection, and duplicate callback parameters. Included them in Windows CI.
+- Deployment contract: set `VOICEASSISTANT_OIDC_ISSUER`, `VOICEASSISTANT_OIDC_CLIENT_ID`, `VOICEASSISTANT_OIDC_AUTHORIZATION_ENDPOINT`, `VOICEASSISTANT_OIDC_TOKEN_ENDPOINT`, `VOICEASSISTANT_OIDC_REDIRECT_URI`, and `VOICEASSISTANT_OIDC_JWKS_URI`; optionally set `VOICEASSISTANT_OIDC_CLIENT_SECRET`, `VOICEASSISTANT_OIDC_SESSION_COOKIE`, and `VOICEASSISTANT_OIDC_FLOW_COOKIE`. All endpoints/redirect/JWKS must be HTTPS and authorization/token/JWKS endpoints must share the issuer origin. The registered provider redirect URI must exactly match the configured URI. The server's data-protection key must be provisioned and durable across restarts.
+- Operational limitation: pending authorization transactions are process-local, so run one API worker/replica until a shared transaction store is implemented. Logout revokes the local session only; provider refresh-token rotation/revocation, refresh flow, back-channel logout, session renewal, and live Keycloak tenant validation remain outstanding. Do not claim provider-side logout or production SSO validation.
+- Branch-head CI for this route integration is pending; do not mark the browser-login milestone complete until all required jobs pass. PR #92 remains open/draft; no merge or deployment.
+
+### Next milestone
+Implement refresh-token renewal and provider revocation/logout with bounded HTTPS requests, token rotation persistence, replay-safe session updates, and focused tests. First inspect provider support and define failure semantics; keep local logout fail-closed if durable revocation cannot be committed.

@@ -99,11 +99,13 @@ class OIDCLoginTransactionStore:
         for key in [key for key, item in self._pending.items() if item["expires_at"] <= now]:
             self._pending.pop(key, None)
 
-    def begin(self, configuration: OIDCLoginConfiguration) -> OIDCLoginTransaction:
+    def begin(self, configuration: OIDCLoginConfiguration, *, browser_binding: str | None = None) -> OIDCLoginTransaction:
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(64)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).decode("ascii").rstrip("=")
+        if browser_binding is not None and (not isinstance(browser_binding, str) or not 32 <= len(browser_binding) <= 128):
+            raise OIDCLoginError("OIDC browser binding is invalid")
         now = int(self._clock())
         expires = now + configuration.transaction_ttl_seconds
         query = urlencode({
@@ -126,27 +128,28 @@ class OIDCLoginTransactionStore:
                 "nonce": nonce,
                 "code_verifier": verifier,
                 "expires_at": expires,
+                "browser_binding_digest": self._digest(browser_binding) if browser_binding is not None else None,
             }
         return OIDCLoginTransaction(state, nonce, verifier, authorization_url, expires)
 
     def consume_callback(self, *, state: str, code: str | None = None,
-                         error: str | None = None) -> OIDCConsumedCallback:
+                         error: str | None = None, browser_binding: str | None = None) -> OIDCConsumedCallback:
         if not isinstance(state, str) or not 32 <= len(state) <= 128:
             raise OIDCLoginError("OIDC callback state is missing or invalid")
         if (code is None) == (error is None):
             raise OIDCLoginError("OIDC callback must contain exactly one code or error")
         if error is not None:
             # Consume a valid state even when the provider returns an error, preventing replay.
-            self._consume_state(state)
+            self._consume_state(state, browser_binding=browser_binding)
             if not isinstance(error, str) or not error or len(error) > 128:
                 raise OIDCLoginError("OIDC provider error is invalid")
             raise OIDCLoginError("OIDC provider rejected the authorization request")
         if not isinstance(code, str) or not code or len(code) > 4096 or any(ord(c) < 0x21 or ord(c) > 0x7e for c in code):
             raise OIDCLoginError("OIDC authorization code is invalid")
-        record = self._consume_state(state)
+        record = self._consume_state(state, browser_binding=browser_binding)
         return OIDCConsumedCallback(code=code, nonce=record["nonce"], code_verifier=record["code_verifier"])
 
-    def _consume_state(self, state: str) -> dict:
+    def _consume_state(self, state: str, *, browser_binding: str | None = None) -> dict:
         try:
             state_hash = self._digest(state)
         except (UnicodeEncodeError, AttributeError) as error:
@@ -157,6 +160,12 @@ class OIDCLoginTransactionStore:
             record = self._pending.pop(state_hash, None)
             if record is None:
                 raise OIDCLoginError("OIDC callback state is unknown, expired or already used")
+            expected_binding = record.get("browser_binding_digest")
+            if expected_binding is not None:
+                if not isinstance(browser_binding, str) or not 32 <= len(browser_binding) <= 128:
+                    raise OIDCLoginError("OIDC callback browser binding is missing or invalid")
+                if not hmac.compare_digest(expected_binding, self._digest(browser_binding)):
+                    raise OIDCLoginError("OIDC callback browser binding does not match")
             return record
 
     def pending_count(self) -> int:
