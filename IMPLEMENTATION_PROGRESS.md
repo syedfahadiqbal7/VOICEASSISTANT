@@ -368,6 +368,17 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Next milestone selected: implement the human OIDC authorization-code login/session lifecycle. Scope begins with a repository audit of the existing API/auth boundaries, then a minimal provider-neutral authorization-code + state/nonce/PKCE flow with strict callback validation and encrypted server-side session/refresh-token storage only where supported by the current application architecture. Logout/revocation and focused tests are included. Do not trust workspace/role claims from tokens, expose refresh tokens to clients, or weaken existing Bearer verification. If an essential deployment contract (for example, redirect URI/client configuration or a secure session-cookie policy) is absent, implement only the safe configurable foundation and document the deployment acceptance dependency rather than guessing.
 
 
+
+
+## OIDC authorization-code exchange and nonce verification (2026-12-22)
+
+- Added `security/oidc_token_exchange.py` for the server-side authorization-code exchange. It sends the PKCE verifier, configured client ID and optional client secret over HTTPS using a POST form body.
+- The token endpoint must share the configured issuer origin. Redirects are disabled; response status, content type, size, JSON duplicate properties, ID/access/refresh token bounds, token type, and expiry are validated. Tokens are returned only to the trusted server-side caller and are never logged or exposed by this module.
+- Extended the existing RS256 ID-token verifier with optional constant-time expected-nonce validation. A login callback must pass the nonce retrieved from its one-time state transaction; missing or mismatched nonce is rejected.
+- Added focused exchange tests for PKCE/client fields, optional confidential-client secret, malformed/oversized responses, invalid expiry/token type, and unsafe inputs. Added them to the Windows CI suite.
+- This milestone adds the secure code-exchange and nonce-validation primitives, not an interactive browser session. Login/callback HTTP routes, encrypted refresh-token/session persistence, secure cookie lifecycle, token refresh, logout/revocation, and end-to-end provider validation remain outstanding. Do not advertise browser login as available until those are implemented and CI-validated.
+- The transaction foundation passed CI run #50985148251 (head `4c3771a24618d499fd141480eeabdcd60664f8c4`): Windows Python, Flutter/Android, and unsigned iOS jobs passed. This exchange/nonce milestone is awaiting branch-head CI.
+
 ## OIDC authorization-code transaction foundation (2026-12-22)
 
 - Started the next security milestone after scanner admission CI #929 passed on attempt 2.
