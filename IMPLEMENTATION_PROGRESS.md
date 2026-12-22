@@ -388,3 +388,16 @@ Integrate the signed handshake and AEAD finish exchange into the actual DataChan
 - Added regression tests for S256 challenge construction, nonce/state binding, one-time callback consumption, callback error handling, replay, expiry, capacity, and unsafe configuration. Added the suite to the Windows CI command.
 - Scope limitation: this is a transaction primitive only. It does not yet expose login/callback HTTP routes, exchange authorization codes, validate the returned ID-token nonce, persist encrypted refresh tokens, issue secure browser sessions, or implement logout/revocation. Do not advertise interactive login as available. Those are the next integration steps.
 - Branch-head CI validation for this new transaction module and tests is pending. The scanner admission milestone remains validated by CI #929 attempt 2.
+
+
+## Encrypted OIDC browser-session storage foundation (2026-12-22)
+
+- After corrected CI run #51019061665 passed on the exact PR head, began the next bounded milestone: encrypted server-side browser-session persistence.
+- Added `security/oidc_sessions.py`: opaque high-entropy session cookie values are returned once while only their SHA-256 digests are persisted. Session records (verified issuer/subject, optional profile fields, refresh token, creation time and expiry) are encrypted with the existing authenticated local data-protection layer.
+- Added bounded storage (10,000 sessions / 8 MiB), 12-hour maximum lifetime, strict record validation, expiry pruning, symlink checks, atomic writes, and cross-process OS file locking. Corrupt or unavailable encrypted storage fails closed. Logout can revoke a single opaque session ID; no token is exposed by this storage API except to trusted server-side callers.
+- Added regression tests for encrypted-at-rest storage, absence of raw cookie/identity/refresh-token bytes in the file, recreation persistence, revocation, expiry, bounds, and tamper failure. Added the suite to the Windows CI security regression command.
+- This is storage foundation only; browser login/callback routes, cookie issuance/clearing policy, refresh-token rotation/provider revocation, CSRF/origin protection, and end-to-end Keycloak validation are not yet implemented. Do not advertise interactive browser login as available.
+- PR #92 remains open/draft; no merge or deployment.
+
+### Next milestone
+Implement the FastAPI OIDC login/callback/session/logout routes on top of the transaction, token-exchange, verifier and encrypted session-store primitives. Use a fixed HTTPS redirect URI and Secure/HttpOnly/SameSite cookie policy, reject cross-origin state-changing requests, bind callback state to the initiating browser where feasible, and preserve existing Bearer authentication. Do not expose ID/access/refresh tokens to browser responses. Add focused route tests before CI validation.
