@@ -220,7 +220,7 @@ class OIDCTokenVerifier:
             self._loaded_at = now
             return self._keys
 
-    def verify(self, token: str) -> VerifiedActor:
+    def verify(self, token: str, *, expected_nonce: str | None = None) -> VerifiedActor:
         if not isinstance(token, str) or not token or len(token.encode("utf-8")) > _MAX_TOKEN_BYTES:
             raise OIDCVerificationError("OIDC token is missing or exceeds its size limit")
         parts = token.split(".")
@@ -253,6 +253,13 @@ class OIDCTokenVerifier:
             key.verify(signature, signing_input, padding.PKCS1v15(), hashes.SHA256())
         except Exception as error:
             raise OIDCVerificationError("OIDC token signature verification failed") from error
+
+        if expected_nonce is not None:
+            nonce = claims.get("nonce")
+            if (not isinstance(expected_nonce, str) or not expected_nonce
+                    or len(expected_nonce) > 256 or not isinstance(nonce, str)
+                    or not hmac.compare_digest(nonce, expected_nonce)):
+                raise OIDCVerificationError("OIDC token nonce does not match the login transaction")
 
         cfg = self.configuration
         if claims.get("iss") != cfg.issuer:
