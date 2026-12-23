@@ -510,3 +510,13 @@ Implement refresh-token renewal and provider revocation/logout with bounded HTTP
 - Explicitly requested another run of the cancelled iOS job (job ID `157708928192`); GitHub accepted the retry request. Its completion has not yet been verified.
 - This confirms the browser OIDC route integration and the audit documentation are not yet validated by a fully successful branch-head CI run. Do not start the next implementation milestone until the iOS job and all other required checks pass.
 - PR #92 remains open/draft, unmerged and undeployed. Active branch remains `feature/short-lived-turn-credentials`.
+
+
+## CI #946 result and retry (2026-12-23)
+
+- Checked workflow run #946 (ID `51080707677`, head `4de9dae2f6889c5a59bc9297ba927b03f9182ff0`): Windows Python tests passed; Flutter validation and Android build passed; unsigned iOS Simulator validation was cancelled. Overall workflow conclusion is `failure` because the iOS job did not complete successfully. Release publishing was skipped.
+- Requested a retry of the cancelled iOS job (job ID `157724786549`); GitHub accepted the retry request. Retry completion is not yet verified.
+- No application code was changed for this retry. OIDC browser login/session integration and the audit documentation are still not validated by a fully successful all-jobs CI run.
+- Do not begin OIDC refresh/revocation or another implementation milestone until all required jobs on the current branch head pass. If the retry is successful, first run/verify complete branch-head CI, including the documentation commit.
+- `MASTER_IMPLEMENTATION_PLAN.md` remains absent from the active branch and `main`; `DECEMBER_2026_COMPLETION_PLAN.md` remains the available scope baseline.
+- PR #92 remains open/draft, unmerged and undeployed.
