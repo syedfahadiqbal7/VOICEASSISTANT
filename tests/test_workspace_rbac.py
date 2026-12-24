@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from mobile_api import workspace_rbac
+from security.approval_ledger import ApprovalLedger
+from security.scanner_admission import ScannerDefinition, ScannerJobService
 from security.workspace_authorization import WorkspaceAuthorizationStore
 
 ISSUER = "https://id.example.test/realms/voiceassistant"
@@ -210,3 +213,152 @@ def test_dependency_fails_closed_when_store_unavailable(tmp_path, monkeypatch):
     client = TestClient(app, base_url="https://app.example.test")
     response = client.get(f"/identity/workspaces/{workspace_id}/members", headers=_as("owner-sub"))
     assert response.status_code == 503
+
+
+# --- Approval workflow + approval-gated scanner write ---------------------
+
+SCAN_TARGET = "repo:payments@abc123"
+
+
+class _FakeIsolatedExecutor:
+    isolated = True
+
+    def execute(self, definition, *, workspace_id, target):  # pragma: no cover - not run in route tests
+        return {"findings": [], "scanner": definition.scanner_id}
+
+
+def _approval_setup(tmp_path, monkeypatch, *, with_scanner=False):
+    monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", base64.urlsafe_b64encode(b"A" * 32).decode())
+    store = WorkspaceAuthorizationStore(tmp_path / "history" / "workspace_authorization.json")
+    wid = store.create_workspace(issuer=ISSUER, subject="owner-sub", name="AppSec")["workspace_id"]
+    owner = {"issuer": ISSUER, "subject": "owner-sub", "workspace_id": wid}
+    store.add_member(**owner, member_issuer=ISSUER, member_subject="sec-sub", role="security_admin")
+    store.add_member(**owner, member_issuer=ISSUER, member_subject="op-sub", role="operator")
+    store.add_member(**owner, member_issuer=ISSUER, member_subject="view-sub", role="viewer")
+    ledger = ApprovalLedger(tmp_path / "history" / "approvals.json", store)
+    service = None
+    if with_scanner:
+        source = tmp_path / "scanner_tool.py"
+        source.write_text("# immutable test scanner tool\n", encoding="utf-8")
+        definition = ScannerDefinition(
+            scanner_id="source_scan", entry=source,
+            sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+            class_name="SourceScannerTool", tool_name="source_scan", timeout_seconds=15)
+        service = ScannerJobService(tmp_path / "history" / "scanner_queue.json", store,
+                                    ledger, [definition], _FakeIsolatedExecutor())
+    return store, ledger, service, wid
+
+
+def _approval_client(monkeypatch, store, ledger, service):
+    monkeypatch.setattr(workspace_rbac, "authenticate_human_request", _fake_authenticate)
+    monkeypatch.setattr(workspace_rbac, "_workspace_store", lambda: store)
+    monkeypatch.setattr(workspace_rbac, "_approval_ledger", lambda: ledger)
+    monkeypatch.setattr(workspace_rbac, "_scanner_service", lambda: service)
+    app = FastAPI()
+    app.include_router(workspace_rbac.create_workspace_router())
+    return TestClient(app, base_url="https://app.example.test")
+
+
+def _scan_request_body(approvals=1):
+    return {"action": "scanner.scan.execute", "target": SCAN_TARGET,
+            "required_permission": "scanner.jobs.submit", "required_approvals": approvals}
+
+
+def test_create_approval_requires_the_actions_own_permission(tmp_path, monkeypatch):
+    store, ledger, service, wid = _approval_setup(tmp_path, monkeypatch)
+    client = _approval_client(monkeypatch, store, ledger, service)
+    ok = client.post(f"/identity/workspaces/{wid}/approvals", headers=_as("owner-sub"),
+                     json=_scan_request_body())
+    assert ok.status_code == 201 and ok.json()["state"] == "pending"
+    # A viewer cannot raise a request for a permission it does not hold.
+    denied = client.post(f"/identity/workspaces/{wid}/approvals", headers=_as("view-sub"),
+                         json=_scan_request_body())
+    assert denied.status_code == 403
+    # Out-of-range approval counts are rejected.
+    bad = client.post(f"/identity/workspaces/{wid}/approvals", headers=_as("owner-sub"),
+                      json=_scan_request_body(approvals=9))
+    assert bad.status_code == 400
+
+
+def test_list_approvals_requires_read_permission(tmp_path, monkeypatch):
+    store, ledger, service, wid = _approval_setup(tmp_path, monkeypatch)
+    client = _approval_client(monkeypatch, store, ledger, service)
+    client.post(f"/identity/workspaces/{wid}/approvals", headers=_as("owner-sub"), json=_scan_request_body())
+    listed = client.get(f"/identity/workspaces/{wid}/approvals", headers=_as("sec-sub"))
+    assert listed.status_code == 200 and len(listed.json()["approvals"]) == 1
+    # operator lacks security.approvals.read.
+    assert client.get(f"/identity/workspaces/{wid}/approvals", headers=_as("op-sub")).status_code == 403
+    # An unknown state filter is a 400.
+    assert client.get(f"/identity/workspaces/{wid}/approvals?state=bogus",
+                      headers=_as("sec-sub")).status_code == 400
+
+
+def test_get_approval_unknown_is_not_found(tmp_path, monkeypatch):
+    store, ledger, service, wid = _approval_setup(tmp_path, monkeypatch)
+    client = _approval_client(monkeypatch, store, ledger, service)
+    assert client.get(f"/identity/workspaces/{wid}/approvals/deadbeef",
+                      headers=_as("sec-sub")).status_code == 404
+
+
+def test_decide_enforces_permission_and_forbids_self_approval(tmp_path, monkeypatch):
+    store, ledger, service, wid = _approval_setup(tmp_path, monkeypatch)
+    client = _approval_client(monkeypatch, store, ledger, service)
+    request_id = client.post(f"/identity/workspaces/{wid}/approvals", headers=_as("owner-sub"),
+                             json=_scan_request_body()).json()["id"]
+    # operator cannot decide (no security.approvals.decide).
+    assert client.post(f"/identity/workspaces/{wid}/approvals/{request_id}/decision",
+                       headers=_as("op-sub"), json={"decision": "approve"}).status_code == 403
+    # requester cannot approve their own request.
+    assert client.post(f"/identity/workspaces/{wid}/approvals/{request_id}/decision",
+                       headers=_as("owner-sub"), json={"decision": "approve"}).status_code == 409
+    # a bad decision value is a 400.
+    assert client.post(f"/identity/workspaces/{wid}/approvals/{request_id}/decision",
+                       headers=_as("sec-sub"), json={"decision": "maybe"}).status_code == 400
+    # a different approver approves it (required_approvals=1).
+    decided = client.post(f"/identity/workspaces/{wid}/approvals/{request_id}/decision",
+                          headers=_as("sec-sub"), json={"decision": "approve"})
+    assert decided.status_code == 200 and decided.json()["state"] == "approved"
+
+
+def test_scanner_submit_requires_approval_and_consumes_it_once(tmp_path, monkeypatch):
+    store, ledger, service, wid = _approval_setup(tmp_path, monkeypatch, with_scanner=True)
+    client = _approval_client(monkeypatch, store, ledger, service)
+    request_id = client.post(f"/identity/workspaces/{wid}/approvals", headers=_as("owner-sub"),
+                             json=_scan_request_body()).json()["id"]
+    client.post(f"/identity/workspaces/{wid}/approvals/{request_id}/decision",
+                headers=_as("sec-sub"), json={"decision": "approve"})
+    body = {"scanner_id": "source_scan", "target": SCAN_TARGET, "approval_id": request_id}
+    job = client.post(f"/identity/workspaces/{wid}/scanner/jobs", headers=_as("owner-sub"), json=body)
+    assert job.status_code == 201 and job.json()["status"] == "queued"
+    assert "target" not in job.json()
+    # The approval is one-time; a replay is refused.
+    assert client.post(f"/identity/workspaces/{wid}/scanner/jobs",
+                       headers=_as("owner-sub"), json=body).status_code == 409
+    got = client.get(f"/identity/workspaces/{wid}/scanner/jobs/{job.json()['job_id']}",
+                     headers=_as("owner-sub"))
+    assert got.status_code == 200 and got.json()["status"] == "queued"
+
+
+def test_scanner_submit_without_approval_is_refused(tmp_path, monkeypatch):
+    store, ledger, service, wid = _approval_setup(tmp_path, monkeypatch, with_scanner=True)
+    client = _approval_client(monkeypatch, store, ledger, service)
+    body = {"scanner_id": "source_scan", "target": SCAN_TARGET, "approval_id": "neverapproved"}
+    assert client.post(f"/identity/workspaces/{wid}/scanner/jobs",
+                       headers=_as("owner-sub"), json=body).status_code == 409
+
+
+def test_scanner_submit_requires_submit_permission(tmp_path, monkeypatch):
+    store, ledger, service, wid = _approval_setup(tmp_path, monkeypatch, with_scanner=True)
+    client = _approval_client(monkeypatch, store, ledger, service)
+    body = {"scanner_id": "source_scan", "target": SCAN_TARGET, "approval_id": "x"}
+    # viewer lacks scanner.jobs.submit; denied at the seam before any approval work.
+    assert client.post(f"/identity/workspaces/{wid}/scanner/jobs",
+                       headers=_as("view-sub"), json=body).status_code == 403
+
+
+def test_scanner_submit_unconfigured_fails_closed(tmp_path, monkeypatch):
+    store, ledger, _service, wid = _approval_setup(tmp_path, monkeypatch, with_scanner=False)
+    client = _approval_client(monkeypatch, store, ledger, None)
+    body = {"scanner_id": "source_scan", "target": SCAN_TARGET, "approval_id": "x"}
+    assert client.post(f"/identity/workspaces/{wid}/scanner/jobs",
+                       headers=_as("owner-sub"), json=body).status_code == 503

@@ -212,6 +212,28 @@ class ApprovalLedger:
             self._current_workspace_access(issuer, subject, record, "security.approvals.read")
             return self._public(record)
 
+    def list_requests(self, *, issuer: str, subject: str, workspace_id: str,
+                      state: str | None = None) -> list[dict[str, Any]]:
+        """List a workspace's approval requests for a reader with approvals.read.
+
+        Authorization is checked against the named workspace, and only requests that
+        belong to it are returned, so this never discloses another workspace's requests.
+        """
+        if state is not None and state not in _STATES:
+            raise ValueError("Unknown approval state filter")
+        with self._guard():
+            doc = self._read()
+            try:
+                self.workspaces.authorize(issuer=issuer, subject=subject,
+                    workspace_id=workspace_id, permission="security.approvals.read")
+            except WorkspaceAuthorizationError as error:
+                raise ApprovalError("Current workspace authorization is required") from error
+            records = [self._public(record) for record in doc["requests"].values()
+                       if record["workspace_id"] == workspace_id
+                       and (state is None or record["state"] == state)]
+        records.sort(key=lambda record: record["created_at"], reverse=True)
+        return records
+
     def _current_workspace_access(self, issuer: str, subject: str, record: dict[str, Any], permission: str) -> None:
         try:
             self.workspaces.authorize(issuer=issuer, subject=subject,
