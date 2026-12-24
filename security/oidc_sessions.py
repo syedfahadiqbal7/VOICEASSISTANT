@@ -6,6 +6,7 @@ refresh tokens) are encrypted at rest and are never intended for API serializati
 from __future__ import annotations
 
 import hashlib
+import hmac
 import os
 import re
 import secrets
@@ -30,6 +31,10 @@ _HASH_RE = re.compile(r"^[a-f0-9]{64}$")
 
 class OIDCSessionError(RuntimeError):
     """OIDC browser session storage or validation failed."""
+
+
+class OIDCSessionReuseError(OIDCSessionError):
+    """A stale OIDC refresh token was presented after rotation; session revoked."""
 
 
 @dataclass(frozen=True)
@@ -192,6 +197,59 @@ class OIDCSessionStore:
                 doc["sessions"].pop(digest, None)
                 self._write(doc)
                 return None
+            return OIDCSession(**record)
+
+    def rotate_refresh_token(
+        self,
+        session_id: str,
+        *,
+        expected_refresh_token: str,
+        new_refresh_token: str,
+        extend_seconds: int = 8 * 60 * 60,
+    ) -> OIDCSession | None:
+        """Atomically rotate a session's refresh token and slide its expiry.
+
+        The rotation is a compare-and-swap under the store's OS file lock: the caller
+        must present the refresh token currently stored. A mismatch means the token was
+        already rotated (concurrent refresh or replayed/stolen token); the session is
+        revoked and OIDCSessionReuseError is raised. Expiry slides forward but never
+        past the fixed absolute session lifetime measured from creation. Returns None
+        if the session no longer exists or has expired.
+        """
+        if (not isinstance(expected_refresh_token, str) or not expected_refresh_token
+                or len(expected_refresh_token) > 16384):
+            raise OIDCSessionError("Expected OIDC refresh token is invalid")
+        if (not isinstance(new_refresh_token, str) or not new_refresh_token
+                or len(new_refresh_token) > 16384):
+            raise OIDCSessionError("New OIDC refresh token is invalid")
+        if type(extend_seconds) is not int or not 60 <= extend_seconds <= _MAX_SESSION_SECONDS:
+            raise OIDCSessionError("OIDC session extension must be between 60 seconds and 12 hours")
+        digest = self._digest(session_id)
+        now = int(self._clock())
+        with self._guard():
+            doc = self._read()
+            record = doc["sessions"].get(digest)
+            if record is None:
+                return None
+            if record["expires_at"] <= now:
+                doc["sessions"].pop(digest, None)
+                self._write(doc)
+                return None
+            stored = record.get("refresh_token")
+            if not isinstance(stored, str) or not hmac.compare_digest(stored, expected_refresh_token):
+                # Reuse/replay of a rotated refresh token: fail closed by revoking.
+                doc["sessions"].pop(digest, None)
+                self._write(doc)
+                raise OIDCSessionReuseError("OIDC refresh token reuse detected; session revoked")
+            new_expiry = min(now + extend_seconds, record["created_at"] + _MAX_SESSION_SECONDS)
+            if new_expiry <= now:
+                doc["sessions"].pop(digest, None)
+                self._write(doc)
+                return None
+            record["refresh_token"] = new_refresh_token
+            record["expires_at"] = new_expiry
+            doc["sessions"][digest] = record
+            self._write(doc)
             return OIDCSession(**record)
 
     def revoke_session(self, session_id: str) -> bool:

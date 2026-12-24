@@ -24,6 +24,11 @@ from security.oidc_login import (
     OIDCLoginError,
     OIDCLoginTransactionStore,
 )
+from security.oidc_refresh import (
+    OIDCReauthenticationRequired,
+    refresh_browser_session,
+    revoke_browser_session,
+)
 from security.oidc_sessions import OIDCSessionError, OIDCSessionStore
 from security.oidc_token_exchange import (
     OIDCTokenEndpointConfiguration,
@@ -54,6 +59,7 @@ def _settings() -> OIDCBrowserSettings:
     redirect_uri = os.environ.get("VOICEASSISTANT_OIDC_REDIRECT_URI", "").strip()
     jwks_uri = os.environ.get("VOICEASSISTANT_OIDC_JWKS_URI", "").strip()
     client_secret = os.environ.get("VOICEASSISTANT_OIDC_CLIENT_SECRET")
+    revocation_endpoint = os.environ.get("VOICEASSISTANT_OIDC_REVOCATION_ENDPOINT", "").strip()
     if not all((issuer, client_id, authorization_endpoint, token_endpoint, redirect_uri, jwks_uri)):
         raise ValueError("OIDC browser login is not fully configured")
     session_cookie = os.environ.get("VOICEASSISTANT_OIDC_SESSION_COOKIE", "va_oidc_session").strip()
@@ -74,6 +80,7 @@ def _settings() -> OIDCBrowserSettings:
         client_id=client_id,
         redirect_uri=redirect_uri,
         client_secret=client_secret or None,
+        revocation_endpoint=revocation_endpoint or None,
     )
     # Validate JWKS origin and URL using the same strict rules as the bearer verifier.
     OIDCConfiguration(issuer=login.issuer, audience=client_id, jwks_uri=jwks_uri)
@@ -256,6 +263,49 @@ def create_oidc_browser_router() -> APIRouter:
         _no_store(response)
         return response
 
+    @router.post("/identity/refresh")
+    async def oidc_refresh(request: Request):
+        try:
+            settings = _settings()
+        except ValueError as error:
+            raise HTTPException(status_code=503, detail="OIDC browser login is unavailable") from error
+        if not _origin_matches(request, settings):
+            raise HTTPException(status_code=403, detail="Cross-origin refresh is not allowed")
+        session_id = request.cookies.get(settings.session_cookie_name, "")
+        if not session_id:
+            response = JSONResponse({"authenticated": False}, status_code=401)
+            _no_store(response)
+            return response
+        try:
+            session = await asyncio.to_thread(
+                refresh_browser_session,
+                _session_store(), settings.token_endpoint,
+                session_id=session_id, extend_seconds=_SESSION_LIFETIME_SECONDS,
+            )
+        except OIDCReauthenticationRequired:
+            response = JSONResponse(
+                {"authenticated": False, "error": "Re-authentication required"},
+                status_code=401,
+            )
+            response.delete_cookie(
+                settings.session_cookie_name, path="/identity",
+                secure=True, httponly=True, samesite="lax",
+            )
+            _no_store(response)
+            return response
+        except (OIDCSessionError, DataProtectionError, OSError):
+            raise HTTPException(status_code=503, detail="Secure session storage is unavailable")
+        response = JSONResponse({
+            "authenticated": True,
+            "actor": {
+                "issuer": session.issuer, "subject": session.subject,
+                "email": session.email, "display_name": session.display_name,
+            },
+        })
+        _set_session_cookie(response, settings, session_id)
+        _no_store(response)
+        return response
+
     @router.post("/identity/logout")
     async def oidc_logout(request: Request):
         try:
@@ -268,7 +318,14 @@ def create_oidc_browser_router() -> APIRouter:
         revoked = False
         if session_id:
             try:
-                revoked = await asyncio.to_thread(_session_store().revoke_session, session_id)
+                revoked = await asyncio.to_thread(
+                    revoke_browser_session,
+                    _session_store(), settings.token_endpoint,
+                    session_id=session_id,
+                )
+            except OIDCTokenExchangeError:
+                # Provider-side revocation failed; keep the session so logout can retry.
+                raise HTTPException(status_code=503, detail="Provider logout could not be completed")
             except (OIDCSessionError, DataProtectionError, OSError):
                 # Do not clear a cookie if durable revocation could not be confirmed.
                 raise HTTPException(status_code=503, detail="Secure session storage is unavailable")
