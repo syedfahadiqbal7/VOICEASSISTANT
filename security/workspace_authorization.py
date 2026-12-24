@@ -152,6 +152,20 @@ class WorkspaceAuthorizationStore:
             self._authorize_doc(doc, workspace_id, actor, permission)
         return True
 
+    def authorize_actor(self, *, actor_id: str, workspace_id: str, permission: str) -> bool:
+        """Authorize by an already-computed actor id (sha256 of issuer and subject).
+
+        For trusted in-process callers that hold the hashed actor id rather than the
+        raw OIDC claims (for example the CRM store's authorization hook). It applies
+        the identical deny-by-default membership and permission check as authorize().
+        """
+        if not _valid_id(actor_id):
+            raise WorkspaceAuthorizationError("A valid actor id is required")
+        with self._guard():
+            doc = self._read()
+            self._authorize_doc(doc, workspace_id, actor_id, permission)
+        return True
+
     def list_workspaces(self, *, issuer: str, subject: str) -> list[dict[str, str]]:
         actor = self.actor_id(issuer, subject)
         with self._guard():

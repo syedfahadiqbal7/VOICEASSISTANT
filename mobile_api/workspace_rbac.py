@@ -24,6 +24,12 @@ from fastapi.responses import JSONResponse
 
 from config import BASE_DIR
 from agent.data_protection import DataProtectionError
+from agent.sales_crm import (
+    DuplicateCrmRecordError,
+    SalesCrmError,
+    SalesCrmStore,
+    WorkspaceAuthorizationError as CrmAuthorizationError,
+)
 from mobile_api.human_auth import actor_response, authenticate_human_request
 from security.approval_ledger import ApprovalError, ApprovalLedger
 from security.scanner_admission import ScannerAdmissionError, ScannerJobService
@@ -58,6 +64,32 @@ def _scanner_service() -> ScannerJobService | None:
     never falls open, and this is overridden (not defaulted) once configured.
     """
     return None
+
+
+def _crm_permission_for(action: str) -> str | None:
+    """Map a fine-grained CRM action to the coarse workspace permission it needs."""
+    if action.endswith(".read"):
+        return "crm.read"
+    if action.endswith((".create", ".update", ".delete")):
+        return "crm.write"
+    return None
+
+
+@lru_cache(maxsize=1)
+def _crm_store() -> SalesCrmStore:
+    workspaces = _workspace_store()
+
+    def _authorize(workspace_id: str, actor_id: str, action: str) -> bool:
+        permission = _crm_permission_for(action)
+        if permission is None:
+            return False
+        try:
+            workspaces.authorize_actor(actor_id=actor_id, workspace_id=workspace_id, permission=permission)
+            return True
+        except WorkspaceAuthorizationError:
+            return False
+
+    return SalesCrmStore(authorize_workspace=_authorize)
 
 
 def _no_store(response: JSONResponse) -> None:
@@ -407,6 +439,107 @@ def create_workspace_router() -> APIRouter:
         except (DataProtectionError, OSError) as error:
             raise HTTPException(status_code=503, detail="Scanner admission is unavailable") from error
         response = JSONResponse(job)
+        _no_store(response)
+        return response
+
+    # ---- CRM (workspace-scoped, crm.read / crm.write) -----------------------
+
+    async def _crm_call(func, **kwargs):
+        try:
+            return await asyncio.to_thread(func, **kwargs)
+        except CrmAuthorizationError as error:
+            raise HTTPException(status_code=403, detail="CRM permission denied") from error
+        except DuplicateCrmRecordError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="CRM record not found") from error
+        except (SalesCrmError, DataProtectionError, OSError) as error:
+            raise HTTPException(status_code=503, detail="CRM store is unavailable") from error
+
+    @router.get("/identity/workspaces/{workspace_id}/crm/{entity}")
+    async def list_crm_records(
+        entity: str,
+        context: WorkspaceContext = Depends(require_workspace_permission("crm.read")),
+    ):
+        """List a CRM entity (companies, contacts, leads); requires crm.read."""
+        actor_id = WorkspaceAuthorizationStore.actor_id(context.actor.issuer, context.actor.subject)
+        records = await _crm_call(_crm_store().list_records,
+            workspace_id=context.workspace_id, actor_id=actor_id, entity=entity)
+        response = JSONResponse({"workspace_id": context.workspace_id, "entity": entity, "records": records})
+        _no_store(response)
+        return response
+
+    @router.post("/identity/workspaces/{workspace_id}/crm/companies", status_code=201)
+    async def create_crm_company(
+        request: Request,
+        context: WorkspaceContext = Depends(require_workspace_permission("crm.write")),
+    ):
+        """Create a CRM company; requires crm.write."""
+        data = await _json_object(request, {"name", "domain", "source", "external_ids"})
+        actor_id = WorkspaceAuthorizationStore.actor_id(context.actor.issuer, context.actor.subject)
+        record = await _crm_call(_crm_store().create_company,
+            workspace_id=context.workspace_id, actor_id=actor_id,
+            name=data.get("name"), domain=data.get("domain", ""),
+            source=data.get("source", "manual"), external_ids=data.get("external_ids"))
+        response = JSONResponse(record, status_code=201)
+        _no_store(response)
+        return response
+
+    @router.post("/identity/workspaces/{workspace_id}/crm/contacts", status_code=201)
+    async def create_crm_contact(
+        request: Request,
+        context: WorkspaceContext = Depends(require_workspace_permission("crm.write")),
+    ):
+        """Create a CRM contact; requires crm.write."""
+        data = await _json_object(request,
+            {"email", "first_name", "last_name", "company_id", "title", "source", "external_ids"})
+        actor_id = WorkspaceAuthorizationStore.actor_id(context.actor.issuer, context.actor.subject)
+        record = await _crm_call(_crm_store().create_contact,
+            workspace_id=context.workspace_id, actor_id=actor_id,
+            email=data.get("email"), first_name=data.get("first_name", ""),
+            last_name=data.get("last_name", ""), company_id=data.get("company_id", ""),
+            title=data.get("title", ""), source=data.get("source", "manual"),
+            external_ids=data.get("external_ids"))
+        response = JSONResponse(record, status_code=201)
+        _no_store(response)
+        return response
+
+    @router.post("/identity/workspaces/{workspace_id}/crm/leads", status_code=201)
+    async def create_crm_lead(
+        request: Request,
+        context: WorkspaceContext = Depends(require_workspace_permission("crm.write")),
+    ):
+        """Create a CRM lead; requires crm.write."""
+        data = await _json_object(request,
+            {"contact_id", "source", "status", "qualification", "external_ids"})
+        actor_id = WorkspaceAuthorizationStore.actor_id(context.actor.issuer, context.actor.subject)
+        record = await _crm_call(_crm_store().create_lead,
+            workspace_id=context.workspace_id, actor_id=actor_id,
+            contact_id=data.get("contact_id", ""), source=data.get("source", "manual"),
+            status=data.get("status", "new"), qualification=data.get("qualification"),
+            external_ids=data.get("external_ids"))
+        response = JSONResponse(record, status_code=201)
+        _no_store(response)
+        return response
+
+    @router.post("/identity/workspaces/{workspace_id}/crm/leads/{lead_id}/qualification")
+    async def update_crm_lead_qualification(
+        request: Request,
+        lead_id: str,
+        context: WorkspaceContext = Depends(require_workspace_permission("crm.write")),
+    ):
+        """Update a lead's qualification and re-score it; requires crm.write."""
+        data = await _json_object(request, {"qualification"})
+        qualification = data.get("qualification")
+        if not isinstance(qualification, dict):
+            raise HTTPException(status_code=400, detail="A qualification object is required")
+        actor_id = WorkspaceAuthorizationStore.actor_id(context.actor.issuer, context.actor.subject)
+        record = await _crm_call(_crm_store().update_lead_qualification,
+            workspace_id=context.workspace_id, actor_id=actor_id,
+            lead_id=lead_id, qualification=qualification)
+        response = JSONResponse(record)
         _no_store(response)
         return response
 

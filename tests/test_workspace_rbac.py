@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from agent.sales_crm import SalesCrmStore
 from mobile_api import workspace_rbac
 from security.approval_ledger import ApprovalLedger
 from security.scanner_admission import ScannerDefinition, ScannerJobService
@@ -362,3 +363,102 @@ def test_scanner_submit_unconfigured_fails_closed(tmp_path, monkeypatch):
     body = {"scanner_id": "source_scan", "target": SCAN_TARGET, "approval_id": "x"}
     assert client.post(f"/identity/workspaces/{wid}/scanner/jobs",
                        headers=_as("owner-sub"), json=body).status_code == 503
+
+
+# --- CRM routes (crm.read / crm.write) on the seam ------------------------
+
+def _crm_setup(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", base64.urlsafe_b64encode(b"C" * 32).decode())
+    store = WorkspaceAuthorizationStore(tmp_path / "history" / "workspace_authorization.json")
+    wid = store.create_workspace(issuer=ISSUER, subject="owner-sub", name="Sales")["workspace_id"]
+    owner = {"issuer": ISSUER, "subject": "owner-sub", "workspace_id": wid}
+    store.add_member(**owner, member_issuer=ISSUER, member_subject="op-sub", role="operator")
+    store.add_member(**owner, member_issuer=ISSUER, member_subject="view-sub", role="viewer")
+    store.add_member(**owner, member_issuer=ISSUER, member_subject="sec-sub", role="security_admin")
+
+    def _authorize(workspace_id, actor_id, action):
+        permission = workspace_rbac._crm_permission_for(action)
+        if permission is None:
+            return False
+        try:
+            store.authorize_actor(actor_id=actor_id, workspace_id=workspace_id, permission=permission)
+            return True
+        except Exception:
+            return False
+
+    crm = SalesCrmStore(tmp_path / "history" / "sales_crm.json", authorize_workspace=_authorize)
+    return store, crm, wid
+
+
+def _crm_client(monkeypatch, store, crm):
+    monkeypatch.setattr(workspace_rbac, "authenticate_human_request", _fake_authenticate)
+    monkeypatch.setattr(workspace_rbac, "_workspace_store", lambda: store)
+    monkeypatch.setattr(workspace_rbac, "_crm_store", lambda: crm)
+    app = FastAPI()
+    app.include_router(workspace_rbac.create_workspace_router())
+    return TestClient(app, base_url="https://app.example.test")
+
+
+def test_crm_create_and_list_enforce_read_and_write(tmp_path, monkeypatch):
+    store, crm, wid = _crm_setup(tmp_path, monkeypatch)
+    client = _crm_client(monkeypatch, store, crm)
+    created = client.post(f"/identity/workspaces/{wid}/crm/companies", headers=_as("owner-sub"),
+                          json={"name": "Acme", "domain": "acme.test"})
+    assert created.status_code == 201 and created.json()["normalized_domain"] == "acme.test"
+    listed = client.get(f"/identity/workspaces/{wid}/crm/companies", headers=_as("view-sub"))
+    assert listed.status_code == 200 and len(listed.json()["records"]) == 1
+    assert listed.headers["cache-control"] == "no-store, private"
+
+
+def test_crm_write_denied_for_read_only_and_non_crm_roles(tmp_path, monkeypatch):
+    store, crm, wid = _crm_setup(tmp_path, monkeypatch)
+    client = _crm_client(monkeypatch, store, crm)
+    # viewer has crm.read but not crm.write.
+    assert client.post(f"/identity/workspaces/{wid}/crm/companies", headers=_as("view-sub"),
+                       json={"name": "Nope"}).status_code == 403
+    # security_admin has neither crm.read nor crm.write.
+    assert client.post(f"/identity/workspaces/{wid}/crm/companies", headers=_as("sec-sub"),
+                       json={"name": "Nope"}).status_code == 403
+    assert client.get(f"/identity/workspaces/{wid}/crm/companies",
+                      headers=_as("sec-sub")).status_code == 403
+
+
+def test_crm_contact_lead_lifecycle_and_scoring(tmp_path, monkeypatch):
+    store, crm, wid = _crm_setup(tmp_path, monkeypatch)
+    client = _crm_client(monkeypatch, store, crm)
+    contact = client.post(f"/identity/workspaces/{wid}/crm/contacts", headers=_as("op-sub"),
+                          json={"email": "jane@acme.test", "first_name": "Jane"})
+    assert contact.status_code == 201
+    lead = client.post(f"/identity/workspaces/{wid}/crm/leads", headers=_as("op-sub"),
+                       json={"contact_id": contact.json()["id"]})
+    assert lead.status_code == 201 and lead.json()["score"] == 0
+    updated = client.post(
+        f"/identity/workspaces/{wid}/crm/leads/{lead.json()['id']}/qualification",
+        headers=_as("op-sub"),
+        json={"qualification": {"budget_confirmed": True, "authority_confirmed": True}})
+    assert updated.status_code == 200 and updated.json()["score"] == 45
+    leads = client.get(f"/identity/workspaces/{wid}/crm/leads", headers=_as("op-sub"))
+    assert leads.status_code == 200 and len(leads.json()["records"]) == 1
+
+
+def test_crm_validation_duplicate_and_not_found_mapping(tmp_path, monkeypatch):
+    store, crm, wid = _crm_setup(tmp_path, monkeypatch)
+    client = _crm_client(monkeypatch, store, crm)
+    # invalid email -> 400
+    assert client.post(f"/identity/workspaces/{wid}/crm/contacts", headers=_as("owner-sub"),
+                       json={"email": "not-an-email"}).status_code == 400
+    # lead referencing an unknown contact -> 400
+    assert client.post(f"/identity/workspaces/{wid}/crm/leads", headers=_as("owner-sub"),
+                       json={"contact_id": "missing"}).status_code == 400
+    # duplicate company domain -> 409
+    client.post(f"/identity/workspaces/{wid}/crm/companies", headers=_as("owner-sub"),
+                json={"name": "Acme", "domain": "acme.test"})
+    assert client.post(f"/identity/workspaces/{wid}/crm/companies", headers=_as("owner-sub"),
+                       json={"name": "Acme Two", "domain": "acme.test"}).status_code == 409
+    # qualification update on an unknown lead -> 404
+    assert client.post(f"/identity/workspaces/{wid}/crm/leads/missing/qualification",
+                       headers=_as("owner-sub"),
+                       json={"qualification": {"budget_confirmed": True}}).status_code == 404
+    # unknown entity -> 400
+    assert client.get(f"/identity/workspaces/{wid}/crm/widgets",
+                      headers=_as("owner-sub")).status_code == 400
