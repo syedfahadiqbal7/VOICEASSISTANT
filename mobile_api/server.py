@@ -30,6 +30,7 @@ from mobile_api.ice_config import IceConfigurationError, build_ice_server_config
 from agent.remote_identity import RemoteIdentityError, get_remote_identity_store
 from mobile_api.human_auth import actor_response, authenticate_human_request
 from mobile_api.oidc_browser import create_oidc_browser_router
+from mobile_api.workspace_rbac import create_workspace_router
 
 logger = logging.getLogger("voiceassistant.mobile_api")
 _server_lock = threading.Lock()
@@ -52,6 +53,7 @@ remote_signaling_router = create_remote_signaling_router(
 )
 app.include_router(remote_signaling_router)
 app.include_router(create_oidc_browser_router())
+app.include_router(create_workspace_router())
 
 _desktop_webrtc_lock = threading.RLock()
 _desktop_webrtc_futures = {}
