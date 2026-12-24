@@ -520,3 +520,25 @@ Implement refresh-token renewal and provider revocation/logout with bounded HTTP
 - Do not begin OIDC refresh/revocation or another implementation milestone until all required jobs on the current branch head pass. If the retry is successful, first run/verify complete branch-head CI, including the documentation commit.
 - `MASTER_IMPLEMENTATION_PLAN.md` remains absent from the active branch and `main`; `DECEMBER_2026_COMPLETION_PLAN.md` remains the available scope baseline.
 - PR #92 remains open/draft, unmerged and undeployed.
+
+
+## CI and plan reconciliation update (2026-12-24 08:45 +04:00)
+
+### Plan source and audit
+
+- Rechecked `MASTER_IMPLEMENTATION_PLAN.md` on the active implementation branch: GitHub returned 404; it is not present at this branch path. The previously checked `main` branch and supplied legacy `voice_assistant.zip` also did not contain it. Do not describe this as a completed review of that missing file.
+- Re-read the available `DECEMBER_2026_COMPLETION_PLAN.md` (78 lines; blob SHA `1cd3dbc23884bd0c1863321efb2af4acd5283b62`) and reconciled its three workstreams against the current implementation evidence recorded above.
+- Audit outcome: remote connectivity, identity/authorization/scanner, and Sales & Marketing all have substantial implemented foundations, but none of the three complete production release gates is satisfied. The detailed completed/remaining lists in the 2026-12-22 audit remain applicable, subject to the CI correction below.
+
+### Latest CI evidence
+
+- Current PR head before this documentation update: `73f3033ce31912d552bead8f29adcce9350c8c97`.
+- CI #946 (run ID `51080707677`, attempt 3, workflow head SHA `4de9dae2f6889c5a59bc9297ba927b03f9182ff0`) is terminal with conclusion `failure`: Windows Python tests passed; Flutter validation/Android build passed; unsigned iOS Simulator validation was cancelled; release publishing was skipped. This retry did not validate the latest PR head SHA.
+- CI #947 (run ID `51351321287`) was triggered for PR head `73f3033ce31912d552bead8f29adcce9350c8c97` and ended `cancelled`; Python, Flutter/Android, and iOS jobs were all cancelled. It is not a successful validation.
+- No implementation milestone may start until a fresh full CI run for the then-current branch head passes every required job (Windows Python, Flutter/Android, and unsigned iOS Simulator). The workflow concurrency group cancels in-progress runs for this PR, so do not launch overlapping retries or commits while a run is active.
+
+### Next milestone and guard
+
+- Next planned identity milestone remains OIDC refresh-token renewal/rotation and provider-side revocation/logout, with replay-safe encrypted session updates and focused tests. It is **blocked** pending a fresh full green CI run on the current branch head.
+- After this progress update is committed, wait for the newly triggered PR CI to finish. If any required job fails or is cancelled, investigate/fix that CI issue before starting implementation. Do not treat a cancelled iOS job as success.
+- PR #92 remains open/draft, unmerged and undeployed. No live Keycloak, Coturn, Apollo, or HubSpot acceptance is claimed.
