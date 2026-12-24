@@ -462,3 +462,36 @@ def test_crm_validation_duplicate_and_not_found_mapping(tmp_path, monkeypatch):
     # unknown entity -> 400
     assert client.get(f"/identity/workspaces/{wid}/crm/widgets",
                       headers=_as("owner-sub")).status_code == 400
+
+
+# --- Security audit feed (security.approvals.read) ------------------------
+
+def test_audit_returns_member_and_approval_events_for_admins(tmp_path, monkeypatch):
+    store, ledger, service, wid = _approval_setup(tmp_path, monkeypatch)
+    client = _approval_client(monkeypatch, store, ledger, service)
+    client.post(f"/identity/workspaces/{wid}/approvals", headers=_as("owner-sub"),
+                json=_scan_request_body())
+    audit = client.get(f"/identity/workspaces/{wid}/audit", headers=_as("sec-sub"))
+    assert audit.status_code == 200
+    body = audit.json()
+    actions = {entry["action"] for entry in body["membership_events"]}
+    assert "workspace.created" in actions and "workspace.member.added" in actions
+    assert len(body["approval_requests"]) == 1
+    assert audit.headers["cache-control"] == "no-store, private"
+
+
+def test_audit_denied_without_approvals_read(tmp_path, monkeypatch):
+    store, ledger, service, wid = _approval_setup(tmp_path, monkeypatch)
+    client = _approval_client(monkeypatch, store, ledger, service)
+    # operator and viewer lack security.approvals.read.
+    assert client.get(f"/identity/workspaces/{wid}/audit", headers=_as("op-sub")).status_code == 403
+    assert client.get(f"/identity/workspaces/{wid}/audit", headers=_as("view-sub")).status_code == 403
+
+
+def test_audit_rejects_bad_limit(tmp_path, monkeypatch):
+    store, ledger, service, wid = _approval_setup(tmp_path, monkeypatch)
+    client = _approval_client(monkeypatch, store, ledger, service)
+    assert client.get(f"/identity/workspaces/{wid}/audit?limit=abc",
+                      headers=_as("owner-sub")).status_code == 400
+    assert client.get(f"/identity/workspaces/{wid}/audit?limit=0",
+                      headers=_as("owner-sub")).status_code == 400

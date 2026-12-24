@@ -206,6 +206,24 @@ class WorkspaceAuthorizationStore:
             self._audit(doc, actor, workspace_id, "workspace.member.revoked", target)
             self._write(doc)
 
+    def list_audit(self, *, issuer: str, subject: str, workspace_id: str,
+                   limit: int = 200) -> list[dict[str, str]]:
+        """Read a workspace's membership/lifecycle audit entries, newest first.
+
+        Gated on security.approvals.read (owner, admin, security_admin) and scoped to
+        the named workspace, so it never discloses another workspace's audit trail.
+        """
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        actor = self.actor_id(issuer, subject)
+        with self._guard():
+            doc = self._read()
+            self._authorize_doc(doc, workspace_id, actor, "security.approvals.read")
+            entries = [dict(entry) for entry in doc["audit"]
+                       if entry.get("workspace_id") == workspace_id]
+        entries.sort(key=lambda entry: entry.get("created_at", ""), reverse=True)
+        return entries[:limit]
+
     def list_members(self, *, issuer: str, subject: str, workspace_id: str) -> list[dict[str, str]]:
         actor = self.actor_id(issuer, subject)
         with self._guard():

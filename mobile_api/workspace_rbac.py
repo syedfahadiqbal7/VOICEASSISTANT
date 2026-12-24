@@ -543,4 +543,38 @@ def create_workspace_router() -> APIRouter:
         _no_store(response)
         return response
 
+    # ---- Security audit feed (security.approvals.read) ----------------------
+
+    @router.get("/identity/workspaces/{workspace_id}/audit")
+    async def read_workspace_audit(
+        request: Request,
+        context: WorkspaceContext = Depends(require_workspace_permission("security.approvals.read")),
+    ):
+        """Read the workspace security audit: membership/lifecycle events and
+        approval requests. Admin-gated (security.approvals.read)."""
+        limit_raw = request.query_params.get("limit")
+        try:
+            limit = int(limit_raw) if limit_raw is not None else 200
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=400, detail="limit must be an integer") from error
+        try:
+            store = _workspace_store()
+            ledger = _approval_ledger()
+            membership = await asyncio.to_thread(
+                store.list_audit, issuer=context.actor.issuer, subject=context.actor.subject,
+                workspace_id=context.workspace_id, limit=limit)
+            approvals = await asyncio.to_thread(
+                ledger.list_requests, issuer=context.actor.issuer, subject=context.actor.subject,
+                workspace_id=context.workspace_id)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        except (WorkspaceAuthorizationError, ApprovalError) as error:
+            raise HTTPException(status_code=403, detail="Audit access denied") from error
+        except (DataProtectionError, OSError) as error:
+            raise HTTPException(status_code=503, detail="Audit log is unavailable") from error
+        response = JSONResponse({"workspace_id": context.workspace_id,
+                                 "membership_events": membership, "approval_requests": approvals})
+        _no_store(response)
+        return response
+
     return router
