@@ -120,6 +120,83 @@ def test_members_route_requires_authentication(tmp_path, monkeypatch):
     assert client.get(f"/identity/workspaces/{workspace_id}/members").status_code == 401
 
 
+def test_create_workspace_makes_caller_the_owner(tmp_path, monkeypatch):
+    store, _workspace_id, _other = _seeded_store(tmp_path, monkeypatch)
+    client = _client(tmp_path, monkeypatch, store)
+    response = client.post("/identity/workspaces", headers=_as("fresh-sub"), json={"name": "New Team"})
+    assert response.status_code == 201
+    body = response.json()
+    assert body["name"] == "New Team" and body["role"] == "owner"
+    listing = client.get("/identity/workspaces", headers=_as("fresh-sub")).json()["workspaces"]
+    assert any(w["workspace_id"] == body["workspace_id"] and w["role"] == "owner" for w in listing)
+
+
+def test_create_workspace_requires_authentication(tmp_path, monkeypatch):
+    store, _workspace_id, _other = _seeded_store(tmp_path, monkeypatch)
+    client = _client(tmp_path, monkeypatch, store)
+    assert client.post("/identity/workspaces", json={"name": "X"}).status_code == 401
+
+
+def test_create_workspace_rejects_bad_name_and_extra_fields(tmp_path, monkeypatch):
+    store, _workspace_id, _other = _seeded_store(tmp_path, monkeypatch)
+    client = _client(tmp_path, monkeypatch, store)
+    assert client.post("/identity/workspaces", headers=_as("fresh-sub"),
+                       json={"name": "  "}).status_code == 400
+    assert client.post("/identity/workspaces", headers=_as("fresh-sub"),
+                       json={"name": "X", "role": "owner"}).status_code == 400
+
+
+def test_add_member_requires_manage_permission(tmp_path, monkeypatch):
+    store, workspace_id, _other = _seeded_store(tmp_path, monkeypatch)
+    client = _client(tmp_path, monkeypatch, store)
+    new_member = {"issuer": ISSUER, "subject": "added-sub", "role": "viewer"}
+    # Owner has workspace.members.manage.
+    added = client.post(f"/identity/workspaces/{workspace_id}/members",
+                        headers=_as("owner-sub"), json=new_member)
+    assert added.status_code == 201
+    subjects = {m["subject"] for m in
+                client.get(f"/identity/workspaces/{workspace_id}/members",
+                           headers=_as("owner-sub")).json()["members"]}
+    assert "added-sub" in subjects
+    # Viewer cannot manage members.
+    denied = client.post(f"/identity/workspaces/{workspace_id}/members",
+                         headers=_as("view-sub"), json={"issuer": ISSUER, "subject": "x", "role": "viewer"})
+    assert denied.status_code == 403
+
+
+def test_add_member_rejects_bad_role_and_bad_identity(tmp_path, monkeypatch):
+    store, workspace_id, _other = _seeded_store(tmp_path, monkeypatch)
+    client = _client(tmp_path, monkeypatch, store)
+    assert client.post(f"/identity/workspaces/{workspace_id}/members", headers=_as("owner-sub"),
+                       json={"issuer": ISSUER, "subject": "s", "role": "owner"}).status_code == 400
+    assert client.post(f"/identity/workspaces/{workspace_id}/members", headers=_as("owner-sub"),
+                       json={"issuer": "http://insecure", "subject": "s", "role": "viewer"}).status_code == 400
+
+
+def test_remove_member_revokes_and_protects_last_owner(tmp_path, monkeypatch):
+    store, workspace_id, _other = _seeded_store(tmp_path, monkeypatch)
+    client = _client(tmp_path, monkeypatch, store)
+    removed = client.request("DELETE", f"/identity/workspaces/{workspace_id}/members",
+                             headers=_as("owner-sub"), json={"issuer": ISSUER, "subject": "view-sub"})
+    assert removed.status_code == 200
+    members = {m["subject"]: m["status"] for m in
+               client.get(f"/identity/workspaces/{workspace_id}/members",
+                          headers=_as("owner-sub")).json()["members"]}
+    assert members["view-sub"] == "revoked"
+    # The sole remaining owner cannot be removed.
+    last_owner = client.request("DELETE", f"/identity/workspaces/{workspace_id}/members",
+                                headers=_as("owner-sub"), json={"issuer": ISSUER, "subject": "owner-sub"})
+    assert last_owner.status_code == 409
+
+
+def test_remove_member_requires_manage_permission(tmp_path, monkeypatch):
+    store, workspace_id, _other = _seeded_store(tmp_path, monkeypatch)
+    client = _client(tmp_path, monkeypatch, store)
+    denied = client.request("DELETE", f"/identity/workspaces/{workspace_id}/members",
+                            headers=_as("view-sub"), json={"issuer": ISSUER, "subject": "op-sub"})
+    assert denied.status_code == 403
+
+
 def test_dependency_fails_closed_when_store_unavailable(tmp_path, monkeypatch):
     store, workspace_id, _other = _seeded_store(tmp_path, monkeypatch)
 
