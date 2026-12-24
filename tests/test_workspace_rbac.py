@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from agent.marketing_campaigns import MarketingCampaignStore
 from agent.sales_crm import SalesCrmStore
 from mobile_api import workspace_rbac
 from security.approval_ledger import ApprovalLedger
@@ -495,3 +496,83 @@ def test_audit_rejects_bad_limit(tmp_path, monkeypatch):
                       headers=_as("owner-sub")).status_code == 400
     assert client.get(f"/identity/workspaces/{wid}/audit?limit=0",
                       headers=_as("owner-sub")).status_code == 400
+
+
+# --- Marketing campaign routes (marketing.read / write / send) ------------
+
+def _marketing_setup(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", base64.urlsafe_b64encode(b"M" * 32).decode())
+    store = WorkspaceAuthorizationStore(tmp_path / "history" / "workspace_authorization.json")
+    wid = store.create_workspace(issuer=ISSUER, subject="owner-sub", name="Growth")["workspace_id"]
+    owner = {"issuer": ISSUER, "subject": "owner-sub", "workspace_id": wid}
+    store.add_member(**owner, member_issuer=ISSUER, member_subject="op-sub", role="operator")
+    store.add_member(**owner, member_issuer=ISSUER, member_subject="view-sub", role="viewer")
+
+    def _authorize(workspace_id, actor_id, action):
+        permission = workspace_rbac._marketing_permission_for(action)
+        if permission is None:
+            return False
+        try:
+            store.authorize_actor(actor_id=actor_id, workspace_id=workspace_id, permission=permission)
+            return True
+        except Exception:
+            return False
+
+    mkt = MarketingCampaignStore(tmp_path / "history" / "marketing.json", authorize_workspace=_authorize)
+    return store, mkt, wid
+
+
+def _marketing_client(monkeypatch, store, mkt):
+    monkeypatch.setattr(workspace_rbac, "authenticate_human_request", _fake_authenticate)
+    monkeypatch.setattr(workspace_rbac, "_workspace_store", lambda: store)
+    monkeypatch.setattr(workspace_rbac, "_marketing_store", lambda: mkt)
+    app = FastAPI()
+    app.include_router(workspace_rbac.create_workspace_router())
+    return TestClient(app, base_url="https://app.example.test")
+
+
+def test_marketing_create_and_list_enforce_read_and_write(tmp_path, monkeypatch):
+    store, mkt, wid = _marketing_setup(tmp_path, monkeypatch)
+    client = _marketing_client(monkeypatch, store, mkt)
+    created = client.post(f"/identity/workspaces/{wid}/marketing/campaigns", headers=_as("op-sub"),
+                          json={"name": "Spring", "subject": "Hi", "body": "Hello"})
+    assert created.status_code == 201 and created.json()["status"] == "draft"
+    assert client.get(f"/identity/workspaces/{wid}/marketing/campaigns",
+                      headers=_as("view-sub")).status_code == 200
+    # viewer has marketing.read but not marketing.write.
+    assert client.post(f"/identity/workspaces/{wid}/marketing/campaigns", headers=_as("view-sub"),
+                       json={"name": "No"}).status_code == 403
+
+
+def test_marketing_send_requires_send_permission(tmp_path, monkeypatch):
+    store, mkt, wid = _marketing_setup(tmp_path, monkeypatch)
+    client = _marketing_client(monkeypatch, store, mkt)
+    campaign_id = client.post(f"/identity/workspaces/{wid}/marketing/campaigns", headers=_as("owner-sub"),
+                              json={"name": "Spring", "subject": "Hi", "body": "Hello"}).json()["id"]
+    # operator has marketing.write but NOT marketing.send.
+    assert client.post(f"/identity/workspaces/{wid}/marketing/campaigns/{campaign_id}/send",
+                       headers=_as("op-sub")).status_code == 403
+    sent = client.post(f"/identity/workspaces/{wid}/marketing/campaigns/{campaign_id}/send",
+                       headers=_as("owner-sub"))
+    assert sent.status_code == 200 and sent.json()["status"] == "sent"
+
+
+def test_marketing_update_send_state_and_validation_mapping(tmp_path, monkeypatch):
+    store, mkt, wid = _marketing_setup(tmp_path, monkeypatch)
+    client = _marketing_client(monkeypatch, store, mkt)
+    campaign_id = client.post(f"/identity/workspaces/{wid}/marketing/campaigns",
+                              headers=_as("op-sub"), json={"name": "Spring"}).json()["id"]
+    # a draft with no subject/body cannot be sent -> 409
+    assert client.post(f"/identity/workspaces/{wid}/marketing/campaigns/{campaign_id}/send",
+                       headers=_as("owner-sub")).status_code == 409
+    assert client.post(f"/identity/workspaces/{wid}/marketing/campaigns/{campaign_id}/content",
+                       headers=_as("op-sub"), json={"subject": "S", "body": "B"}).status_code == 200
+    client.post(f"/identity/workspaces/{wid}/marketing/campaigns/{campaign_id}/send", headers=_as("owner-sub"))
+    # a sent campaign can no longer be edited -> 409
+    assert client.post(f"/identity/workspaces/{wid}/marketing/campaigns/{campaign_id}/content",
+                       headers=_as("op-sub"), json={"subject": "X"}).status_code == 409
+    # unknown campaign -> 404, unsupported channel -> 400
+    assert client.get(f"/identity/workspaces/{wid}/marketing/campaigns/missing",
+                      headers=_as("owner-sub")).status_code == 404
+    assert client.post(f"/identity/workspaces/{wid}/marketing/campaigns", headers=_as("op-sub"),
+                       json={"name": "X", "channel": "sms"}).status_code == 400

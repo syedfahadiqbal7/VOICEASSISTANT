@@ -24,6 +24,12 @@ from fastapi.responses import JSONResponse
 
 from config import BASE_DIR
 from agent.data_protection import DataProtectionError
+from agent.marketing_campaigns import (
+    MarketingAuthorizationError,
+    MarketingCampaignStore,
+    MarketingError,
+    MarketingStateError,
+)
 from agent.sales_crm import (
     DuplicateCrmRecordError,
     SalesCrmError,
@@ -90,6 +96,34 @@ def _crm_store() -> SalesCrmStore:
             return False
 
     return SalesCrmStore(authorize_workspace=_authorize)
+
+
+def _marketing_permission_for(action: str) -> str | None:
+    """Map a fine-grained marketing action to the coarse workspace permission."""
+    if action.endswith(".read"):
+        return "marketing.read"
+    if action.endswith(".send"):
+        return "marketing.send"
+    if action.endswith((".create", ".update", ".delete", ".cancel")):
+        return "marketing.write"
+    return None
+
+
+@lru_cache(maxsize=1)
+def _marketing_store() -> MarketingCampaignStore:
+    workspaces = _workspace_store()
+
+    def _authorize(workspace_id: str, actor_id: str, action: str) -> bool:
+        permission = _marketing_permission_for(action)
+        if permission is None:
+            return False
+        try:
+            workspaces.authorize_actor(actor_id=actor_id, workspace_id=workspace_id, permission=permission)
+            return True
+        except WorkspaceAuthorizationError:
+            return False
+
+    return MarketingCampaignStore(authorize_workspace=_authorize)
 
 
 def _no_store(response: JSONResponse) -> None:
@@ -574,6 +608,96 @@ def create_workspace_router() -> APIRouter:
             raise HTTPException(status_code=503, detail="Audit log is unavailable") from error
         response = JSONResponse({"workspace_id": context.workspace_id,
                                  "membership_events": membership, "approval_requests": approvals})
+        _no_store(response)
+        return response
+
+    # ---- Marketing campaigns (marketing.read / write / send) ----------------
+
+    async def _marketing_call(func, **kwargs):
+        try:
+            return await asyncio.to_thread(func, **kwargs)
+        except MarketingAuthorizationError as error:
+            raise HTTPException(status_code=403, detail="Marketing permission denied") from error
+        except MarketingStateError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="Marketing campaign not found") from error
+        except (MarketingError, DataProtectionError, OSError) as error:
+            raise HTTPException(status_code=503, detail="Marketing store is unavailable") from error
+
+    @router.get("/identity/workspaces/{workspace_id}/marketing/campaigns")
+    async def list_marketing_campaigns(
+        context: WorkspaceContext = Depends(require_workspace_permission("marketing.read")),
+    ):
+        """List marketing campaigns; requires marketing.read."""
+        actor_id = WorkspaceAuthorizationStore.actor_id(context.actor.issuer, context.actor.subject)
+        records = await _marketing_call(_marketing_store().list_campaigns,
+            workspace_id=context.workspace_id, actor_id=actor_id)
+        response = JSONResponse({"workspace_id": context.workspace_id, "campaigns": records})
+        _no_store(response)
+        return response
+
+    @router.post("/identity/workspaces/{workspace_id}/marketing/campaigns", status_code=201)
+    async def create_marketing_campaign(
+        request: Request,
+        context: WorkspaceContext = Depends(require_workspace_permission("marketing.write")),
+    ):
+        """Create a draft campaign; requires marketing.write."""
+        data = await _json_object(request, {"name", "channel", "subject", "body"})
+        actor_id = WorkspaceAuthorizationStore.actor_id(context.actor.issuer, context.actor.subject)
+        record = await _marketing_call(_marketing_store().create_campaign,
+            workspace_id=context.workspace_id, actor_id=actor_id,
+            name=data.get("name"), channel=data.get("channel", "email"),
+            subject=data.get("subject", ""), body=data.get("body", ""))
+        response = JSONResponse(record, status_code=201)
+        _no_store(response)
+        return response
+
+    @router.get("/identity/workspaces/{workspace_id}/marketing/campaigns/{campaign_id}")
+    async def get_marketing_campaign(
+        campaign_id: str,
+        context: WorkspaceContext = Depends(require_workspace_permission("marketing.read")),
+    ):
+        """Read one campaign; requires marketing.read."""
+        actor_id = WorkspaceAuthorizationStore.actor_id(context.actor.issuer, context.actor.subject)
+        record = await _marketing_call(_marketing_store().get_campaign,
+            workspace_id=context.workspace_id, actor_id=actor_id, campaign_id=campaign_id)
+        response = JSONResponse(record)
+        _no_store(response)
+        return response
+
+    @router.post("/identity/workspaces/{workspace_id}/marketing/campaigns/{campaign_id}/content")
+    async def update_marketing_campaign(
+        request: Request,
+        campaign_id: str,
+        context: WorkspaceContext = Depends(require_workspace_permission("marketing.write")),
+    ):
+        """Edit a draft campaign's content; requires marketing.write."""
+        data = await _json_object(request, {"name", "subject", "body"})
+        actor_id = WorkspaceAuthorizationStore.actor_id(context.actor.issuer, context.actor.subject)
+        record = await _marketing_call(_marketing_store().update_campaign,
+            workspace_id=context.workspace_id, actor_id=actor_id, campaign_id=campaign_id,
+            name=data.get("name"), subject=data.get("subject"), body=data.get("body"))
+        response = JSONResponse(record)
+        _no_store(response)
+        return response
+
+    @router.post("/identity/workspaces/{workspace_id}/marketing/campaigns/{campaign_id}/send")
+    async def send_marketing_campaign(
+        campaign_id: str,
+        context: WorkspaceContext = Depends(require_workspace_permission("marketing.send")),
+    ):
+        """Record an authorized dispatch of a draft campaign; requires marketing.send.
+
+        This marks the campaign sent in the local store only; no external email or
+        provider delivery is performed or implied here.
+        """
+        actor_id = WorkspaceAuthorizationStore.actor_id(context.actor.issuer, context.actor.subject)
+        record = await _marketing_call(_marketing_store().send_campaign,
+            workspace_id=context.workspace_id, actor_id=actor_id, campaign_id=campaign_id)
+        response = JSONResponse(record)
         _no_store(response)
         return response
 
