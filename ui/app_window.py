@@ -458,19 +458,30 @@ class AgenticVoiceAssistant(ctk.CTk):
         self.tabview.add("Agent Memory")
         self.tabview.add("Execution Tree")
 
+        # Left-align the tab buttons and show the status meta on the same header row (right side).
+        self.panel_meta_label = None
+        try:
+            seg = self.tabview._segmented_button
+            info = seg.grid_info()
+            row, col = int(info["row"]), int(info["column"])
+            seg.grid_configure(sticky="w", padx=(12, 0))
+            self.tabview.grid_columnconfigure(col, weight=1)
+            self.panel_meta_label = ctk.CTkLabel(
+                self.tabview, text=f"Model: {DEFAULT_MODEL}  •  Latency: —  •  Status: starting",
+                font=ctk.CTkFont(size=11), text_color=UI_MUTED, anchor="e",
+            )
+            self.panel_meta_label.grid(row=row, column=col, sticky="e", padx=(0, 16))
+        except Exception:
+            logger.exception("Tab header meta layout failed", extra={"event": "ui.tabheader_failed"})
+
         console = self.tabview.tab("Console Logs")
         console.grid_columnconfigure(0, weight=1)
-        console.grid_rowconfigure(1, weight=1)
-        self.panel_meta_label = ctk.CTkLabel(
-            console, text=f"Model: {DEFAULT_MODEL}  •  Status: starting",
-            font=ctk.CTkFont(size=11), text_color=UI_MUTED, anchor="e",
-        )
-        self.panel_meta_label.grid(row=0, column=0, sticky="e", padx=8, pady=(2, 4))
+        console.grid_rowconfigure(0, weight=1)
         self.transcript_area = ctk.CTkTextbox(
             console, font=ctk.CTkFont(family="Consolas", size=13), wrap="word",
             fg_color="#0A1017", text_color=UI_TEXT, corner_radius=10,
         )
-        self.transcript_area.grid(row=1, column=0, sticky="nsew", padx=2, pady=(0, 2))
+        self.transcript_area.grid(row=0, column=0, sticky="nsew", padx=2, pady=(4, 2))
         self.transcript_area.insert("0.0", "Initializing Agent Core...\n")
         self.transcript_area.configure(state="disabled")
         try:
@@ -1304,7 +1315,14 @@ class AgenticVoiceAssistant(ctk.CTk):
             meta = getattr(self, "panel_meta_label", None)
             if meta is not None:
                 try:
-                    meta.configure(text=f"Model: {self.model_var.get()}  •  Status: {text}")
+                    lat = getattr(getattr(self, "llm", None), "last_latency_ms", None)
+                    if lat is None:
+                        lat_str = "—"
+                    elif lat < 10000:
+                        lat_str = f"{lat}ms"
+                    else:
+                        lat_str = f"{lat / 1000:.1f}s"
+                    meta.configure(text=f"Model: {self.model_var.get()}  •  Latency: {lat_str}  •  Status: {text}")
                 except Exception:
                     pass
 
