@@ -1013,6 +1013,11 @@ class ConversationManager:
             removed = self.disconnect_email(provider)
             self._log(f"[Email] Disconnected {provider}." if removed else f"[Email] No {provider} connection found.")
             return True
+        if self._is_inbox_list_request(t):
+            # Deterministic path so an explicit "show/list my emails" request does
+            # not depend on the local model choosing the read_inbox tool.
+            self._start_inbox_read(self._extract_inbox_query(t))
+            return True
         if t.startswith("schedule every ") and " minutes:" in t:
             try:
                 rest = user_text.strip()[len("schedule every "):]
@@ -1370,6 +1375,78 @@ class ConversationManager:
         except Exception:
             pass
         return removed
+
+    # --- On-demand inbox read (deterministic; bypasses LLM tool selection) ---
+    _INBOX_INTENT = (
+        "show", "list", "read", "check", "see", "get", "display", "fetch",
+        "find", "any ", "latest", "recent", "pull up", "what are my",
+        "what's in my", "whats in my",
+    )
+    _INBOX_NOISE = {
+        "list", "all", "show", "read", "check", "see", "get", "display", "fetch",
+        "find", "me", "my", "the", "a", "an", "email", "emails", "mail", "mails",
+        "inbox", "gmail", "outlook", "from", "by", "received", "receive", "sender",
+        "of", "in", "on", "latest", "recent", "today", "todays", "today's", "any",
+        "please", "message", "messages", "that", "i", "new", "unread", "this",
+        "week", "day", "days", "to", "pull", "up", "whats", "what's", "what",
+        "are", "is", "account", "address", "and", "last", "few", "do", "have",
+    }
+
+    def _is_inbox_list_request(self, t: str) -> bool:
+        """True for a clear 'show/list my emails [from X]' request (read-only)."""
+        t = (t or "").strip().lower()
+        if not t:
+            return False
+        if t in ("email status", "mail status"):
+            return False
+        if t.startswith(("connect ", "disconnect ", "how ", "why ", "explain")):
+            return False
+        if "status" in t:
+            return False
+        if not any(k in t for k in ("email", "emails", "inbox", "gmail")):
+            return False
+        # Never hijack a compose/mutate phrasing — this path can only read.
+        if any(bad in t for bad in ("send", "write", "reply", "compose", "delete", "forward")):
+            return False
+        return any(v in t for v in self._INBOX_INTENT)
+
+    def _extract_inbox_query(self, t: str) -> str:
+        """Best-effort sender/keyword filter from the request (e.g. 'indeed')."""
+        tokens = re.findall(r"[a-z0-9@._-]+", (t or "").lower())
+        filtered = [w for w in tokens if w not in self._INBOX_NOISE]
+        return " ".join(filtered).strip()[:200]
+
+    def _start_inbox_read(self, query: str) -> None:
+        """Run the read-only inbox read off the processing thread and post it.
+
+        Read-only and user-initiated by an explicit typed command, consistent
+        with the other email meta-commands (connect/disconnect/status) and with
+        the scheduled briefing, which also surfaces mail content without a
+        per-read gate. There is no send/delete path anywhere in this flow.
+        """
+        label = f' from "{query}"' if query else ""
+        try:
+            self.on_status(f"Reading your inbox (read-only){label}...", "#9B59B6")
+        except Exception:
+            pass
+
+        def _worker():
+            try:
+                from tools.inbox_reader import InboxReaderTool
+                store = getattr(self, "integration_store", None)
+                factory = (lambda: store) if store is not None else None
+                result = InboxReaderTool(store_factory=factory).execute(query=query)
+                content = result.get("content") or "No emails to show."
+                self.on_transcript(content[:8000])
+                self.on_status("Inbox read complete.", "#1ABC9C")
+            except Exception as error:
+                self._log(f"[Email] Inbox read failed: {type(error).__name__}")
+                try:
+                    self.on_status("Inbox read failed.", "#C0392B")
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, name="inbox-read", daemon=True).start()
 
     def _on_scheduled_job(self, job: dict):
         """Run scheduled work without handing tool selection to the LLM.

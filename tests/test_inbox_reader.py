@@ -183,3 +183,44 @@ def test_read_inbox_is_a_registered_default_tool(monkeypatch):
     assert reg.get("read_inbox") is not None
     names = [s["function"]["name"] for s in reg.get_openai_schemas()]
     assert "read_inbox" in names
+
+
+# --- Deterministic meta-command parsing (no model, no network) -------------
+
+def _cm():
+    # Build without __init__: the parsing helpers use only class attrs + re.
+    from agent.conversation_manager import ConversationManager
+    return ConversationManager.__new__(ConversationManager)
+
+
+def test_inbox_request_is_detected():
+    cm = _cm()
+    for phrase in (
+        "list all emails from my gmail received by indeed",
+        "show my recent emails",
+        "check my inbox",
+        "any emails from indeed today",
+        "read my latest emails",
+    ):
+        assert cm._is_inbox_list_request(phrase) is True, phrase
+
+
+def test_non_inbox_phrases_are_ignored():
+    cm = _cm()
+    for phrase in (
+        "send an email to bob",
+        "email status",
+        "connect email google",
+        "disconnect email google",
+        "how do i read my email",
+        "what is the weather today",
+        "delete my emails",
+    ):
+        assert cm._is_inbox_list_request(phrase) is False, phrase
+
+
+def test_inbox_query_extraction():
+    cm = _cm()
+    assert cm._extract_inbox_query("list all emails from my gmail received by indeed") == "indeed"
+    assert cm._extract_inbox_query("show my recent emails") == ""
+    assert cm._extract_inbox_query("any emails from my bank") == "bank"
