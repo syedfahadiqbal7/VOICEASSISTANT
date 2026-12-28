@@ -39,6 +39,7 @@ from ui.policy_viewer import open_policy_viewer
 from ui.skill_author import open_skill_author
 from ui.profile_viewer import open_profile_viewer
 from ui.automation_catalog_viewer import open_automation_catalog_viewer
+from agent.automation_catalog import get_automation
 from agent.app_restart import restart_app
 from agent.remote_identity import RemoteIdentityStore
 
@@ -1525,7 +1526,10 @@ class AgenticVoiceAssistant(ctk.CTk):
                 line = bm.group(2)
 
             pos = 0
-            pattern = _re.compile(r"(\*\*(.+?)\*\*|\*(.+?)\*|__(.+?)__|_(.+?)_)")
+            # Underscore emphasis (_x_, __x__) is intentionally NOT supported: file
+            # paths and identifiers like ForJob_Master_Job_Tracker use underscores and
+            # must render verbatim. Only * / ** are treated as emphasis.
+            pattern = _re.compile(r"(\*\*(.+?)\*\*|\*(.+?)\*)")
             for m in pattern.finditer(line):
                 if m.start() > pos:
                     _ins(line[pos:m.start()], base_tag)
@@ -1533,10 +1537,6 @@ class AgenticVoiceAssistant(ctk.CTk):
                     _ins(m.group(2), base_tag, "bold")
                 elif m.group(3) is not None:
                     _ins(m.group(3), base_tag, "italic")
-                elif m.group(4) is not None:
-                    _ins(m.group(4), base_tag, "bold")
-                elif m.group(5) is not None:
-                    _ins(m.group(5), base_tag, "italic")
                 pos = m.end()
             if pos < len(line):
                 _ins(line[pos:], base_tag)
@@ -1778,15 +1778,9 @@ class AgenticVoiceAssistant(ctk.CTk):
             self.update_transcript("[Automations] Profile storage is unavailable; catalog cannot load.")
             return
         def _toggle_automation(automation_id, enabled):
-            handlers = {
-                "birthday_reminders": self.conversation.set_birthday_reminders_enabled,
-                "daily_language_lesson": self.conversation.set_daily_language_lesson_enabled,
-            }
-            handler = handlers.get(automation_id)
-            if handler is None:
-                raise ValueError("This automation cannot be enabled yet")
-            result = handler(enabled)
-            label = "Birthday reminders" if automation_id == "birthday_reminders" else "Daily language lesson"
+            result = self.conversation.set_local_automation_enabled(automation_id, enabled)
+            definition = get_automation(automation_id)
+            label = definition.title if definition else automation_id
             if result.get("active"):
                 self.update_transcript(f"[Automations] {label} scheduled. The desktop application must remain open.")
             else:

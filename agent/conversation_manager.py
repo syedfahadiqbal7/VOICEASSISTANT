@@ -22,6 +22,12 @@ from agent.session_sync import SessionSync
 from agent.policy import PolicyEngine
 from agent.outcome_compiler import OutcomeCompiler
 from agent.skill_packs import SkillPackManager
+from agent.simple_automations import (
+    SIMPLE_AUTOMATIONS,
+    SIMPLE_AUTOMATIONS_BY_ID,
+    REGISTERED_LOCAL_AUTOMATION_IDS,
+    local_automation_setting_keys,
+)
 from datetime import datetime as _dt
 
 
@@ -167,7 +173,7 @@ class ConversationManager:
                 automation_id,
                 profile=profile,
                 connected_integrations=(),
-                registered_handlers={"birthday_reminders", "daily_language_lesson"},
+                registered_handlers=REGISTERED_LOCAL_AUTOMATION_IDS,
                 master_enabled=settings["personal_automations_enabled"],
             )
             if not readiness["can_enable"]:
@@ -191,6 +197,13 @@ class ConversationManager:
 
     def set_daily_language_lesson_enabled(self, enabled: bool) -> Dict[str, Any]:
         return self._set_local_automation_enabled("daily_language_lesson_enabled", "daily_language_lesson", enabled)
+
+    def set_local_automation_enabled(self, automation_id: str, enabled: bool) -> Dict[str, Any]:
+        """Enable or disable any registered local automation by its id."""
+        setting_key = local_automation_setting_keys().get(str(automation_id))
+        if setting_key is None:
+            raise ValueError(f"This automation cannot be enabled yet: {automation_id}")
+        return self._set_local_automation_enabled(setting_key, str(automation_id), enabled)
 
     def _sync_local_calendar_automation(
         self, *, marker: str, label: str, desired: bool, recurrence: Dict[str, Any], blockers: List[str]
@@ -267,7 +280,25 @@ class ConversationManager:
             },
             blockers=language_blockers,
         )
-        return {"birthday_reminders": birthday, "daily_language_lesson": lesson}
+
+        results = {"birthday_reminders": birthday, "daily_language_lesson": lesson}
+
+        # Integration-free generative automations (budget, dinners, workout, home task).
+        for auto in SIMPLE_AUTOMATIONS:
+            blockers = list(auto.profile_blockers(profile))
+            if not settings["timezone"]:
+                blockers.append("set an IANA timezone in Profile")
+            if not history_ok:
+                blockers.append("scheduler execution history is unavailable")
+            local_time = settings.get(auto.time_key, auto.default_time)
+            results[auto.id] = self._sync_local_calendar_automation(
+                marker="__automation__:" + auto.id,
+                label=auto.label,
+                desired=master and bool(settings.get(auto.setting_key, False)),
+                recurrence=auto.recurrence(local_time=local_time, timezone=settings["timezone"]),
+                blockers=blockers,
+            )
+        return results
 
     def _ts(self) -> str:
         return datetime.now().strftime("%H:%M:%S")
@@ -1130,6 +1161,39 @@ class ConversationManager:
                 pass
             return False
 
+    def _run_simple_automation(self, auto) -> bool:
+        """Run one integration-free automation on the local model and deliver it locally."""
+        try:
+            if self.profile is None:
+                raise RuntimeError("Encrypted profile storage is unavailable")
+            messages = auto.build_messages(self.profile.get_profile())
+            local_client = getattr(self.llm, "client", None)
+            if local_client is None:
+                raise RuntimeError("Local LLM client is unavailable")
+            # Call the local OpenAI-compatible client directly, exactly like the daily
+            # language lesson: never route these through optional cloud failover.
+            response = local_client.chat.completions.create(
+                model=self.llm.model, messages=messages, timeout=120
+            )
+            content = response.choices[0].message.content
+            if not isinstance(content, str) or not content.strip():
+                raise RuntimeError("Local model returned empty content")
+            body = content.strip()[:8000]
+            self.on_transcript(auto.transcript_prefix + "\n" + body)
+            self.on_status(auto.label + " is ready in the transcript.", "#1ABC9C")
+            try:
+                self.on_speak(auto.speak_text)
+            except Exception:
+                pass
+            return True
+        except Exception as error:
+            self._log(f"[Automations] {auto.id} failed: {type(error).__name__}")
+            try:
+                self.on_status(auto.label + " could not be generated; it will be retried.", "#C0392B")
+            except Exception:
+                pass
+            return False
+
     def _on_scheduled_job(self, job: dict):
         """Run scheduled work without handing tool selection to the LLM.
 
@@ -1163,6 +1227,10 @@ class ConversationManager:
             except Exception as error:
                 self._log(f"[Automations] Birthday reminder failed: {type(error).__name__}")
                 return False
+        if prompt.startswith("__automation__:"):
+            auto = SIMPLE_AUTOMATIONS_BY_ID.get(prompt.split(":", 1)[1])
+            if auto is not None:
+                return self._run_simple_automation(auto)
         try:
             fast_result = self._execute_scheduled_prompt_fast(prompt, execution_id)
             if fast_result is not None:

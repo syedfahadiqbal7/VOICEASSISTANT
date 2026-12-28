@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from config import BASE_DIR
 from agent.data_protection import DataProtectionError
 from agent.redaction import redact_text
+from agent.simple_automations import SIMPLE_AUTOMATIONS
 from agent.storage import atomic_write_json, load_json
 
 PROFILE_FILE = BASE_DIR / "history" / "user_profile.json"
@@ -70,6 +71,12 @@ DEFAULT_PROFILE: Dict[str, Any] = {
     },
     "birthdays": [],
 }
+
+# Register the enable/time settings for every integration-free local automation.
+# They default disabled (opt-in) exactly like the two calendar reminders above.
+for _auto in SIMPLE_AUTOMATIONS:
+    DEFAULT_PROFILE["settings"].setdefault(_auto.setting_key, False)
+    DEFAULT_PROFILE["settings"].setdefault(_auto.time_key, _auto.default_time)
 
 _TOP_LEVEL = set(DEFAULT_PROFILE) - {"version"}
 _LEVELS = {"beginner", "elementary", "intermediate", "upper_intermediate", "advanced", "fluent"}
@@ -234,7 +241,7 @@ class UserProfileStore:
                 ZoneInfo(timezone_name)
             except (ZoneInfoNotFoundError, ValueError) as error:
                 raise ValueError("timezone must be a valid IANA timezone") from error
-        data["settings"] = {
+        settings_out = {
             "assistant_context_enabled": settings["assistant_context_enabled"],
             "personal_automations_enabled": settings["personal_automations_enabled"],
             "birthday_reminders_enabled": settings["birthday_reminders_enabled"],
@@ -243,6 +250,19 @@ class UserProfileStore:
             "daily_language_lesson_time": language_time,
             "timezone": timezone_name,
         }
+        # Integration-free local automations: one bool + one HH:MM time each.
+        for auto in SIMPLE_AUTOMATIONS:
+            enabled_value = settings.get(auto.setting_key, False)
+            if not isinstance(enabled_value, bool):
+                raise ValueError(f"{auto.setting_key} must be boolean")
+            time_value = _safe_text(
+                settings.get(auto.time_key, auto.default_time), auto.time_key, 5
+            )
+            if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", time_value):
+                raise ValueError(f"{auto.time_key} must use HH:MM (24-hour time)")
+            settings_out[auto.setting_key] = enabled_value
+            settings_out[auto.time_key] = time_value
+        data["settings"] = settings_out
 
         data["interests"] = _string_list(data.get("interests"), "interests")
 
