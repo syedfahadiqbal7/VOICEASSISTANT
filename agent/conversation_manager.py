@@ -936,7 +936,7 @@ class ConversationManager:
             "run", "start", "stop", "execute", "screenshot", "click", "type",
             "search", "download", "kill", "folder", "file", "command", "powershell",
             "docker", "git", "email", "schedule", "read document", "read my",
-            "inbox", "mail",
+            "inbox", "mail", "message", "messages",
             "list installed", "list apps", "list skills", "show process",
             "audit my", "ats check", "forjob",
         ]
@@ -1390,6 +1390,7 @@ class ConversationManager:
         "please", "message", "messages", "that", "i", "new", "unread", "this",
         "week", "day", "days", "to", "pull", "up", "whats", "what's", "what",
         "are", "is", "account", "address", "and", "last", "few", "do", "have",
+        "saved", "for",
     }
 
     def _is_inbox_list_request(self, t: str) -> bool:
@@ -1403,7 +1404,13 @@ class ConversationManager:
             return False
         if "status" in t:
             return False
-        if not any(k in t for k in ("email", "emails", "inbox", "gmail")):
+        # Non-email "message" sources we cannot read — don't hijack those.
+        if any(other in t for other in ("error", "log", "commit", "debug", "console",
+                                        "whatsapp", "slack", "teams", "sms", "text message")):
+            return False
+        # Email keywords, or a bare "message(s)" the user means as mail.
+        if not any(k in t for k in ("email", "emails", "inbox", "gmail", "mail",
+                                    "message", "messages")):
             return False
         # Never hijack a compose/mutate phrasing — this path can only read.
         if any(bad in t for bad in ("send", "write", "reply", "compose", "delete", "forward")):

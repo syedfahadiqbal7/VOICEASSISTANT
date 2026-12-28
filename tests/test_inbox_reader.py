@@ -201,6 +201,8 @@ def test_inbox_request_is_detected():
         "check my inbox",
         "any emails from indeed today",
         "read my latest emails",
+        "show me saved messages from somi",   # "messages from X", no "email" word
+        "any messages from somi",
     ):
         assert cm._is_inbox_list_request(phrase) is True, phrase
 
@@ -215,6 +217,10 @@ def test_non_inbox_phrases_are_ignored():
         "how do i read my email",
         "what is the weather today",
         "delete my emails",
+        "show me the error messages",        # non-email "messages"
+        "show me the commit messages",
+        "read the console log messages",
+        "show my whatsapp messages",
     ):
         assert cm._is_inbox_list_request(phrase) is False, phrase
 
@@ -224,3 +230,4 @@ def test_inbox_query_extraction():
     assert cm._extract_inbox_query("list all emails from my gmail received by indeed") == "indeed"
     assert cm._extract_inbox_query("show my recent emails") == ""
     assert cm._extract_inbox_query("any emails from my bank") == "bank"
+    assert cm._extract_inbox_query("show me saved messages from somi") == "somi"
