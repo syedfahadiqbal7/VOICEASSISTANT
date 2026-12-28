@@ -56,4 +56,4 @@ SYSTEM_PROMPT = (
 HALLUCINATION_KEYWORDS = ["人民銀行", "Thank you", "you", "晶晶", "谢谢", "Spoken"]
 
 WINDOW_TITLE = "Agentic AI Architect & IT Admin Assistant"
-WINDOW_SIZE = "900x820"
+WINDOW_SIZE = "1360x860"
