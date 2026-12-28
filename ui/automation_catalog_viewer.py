@@ -9,19 +9,29 @@ from agent.simple_automations import (
     SIMPLE_AUTOMATIONS_BY_ID,
     local_automation_setting_keys,
 )
+from agent.email_briefing import (
+    EMAIL_AUTOMATION_IDS,
+    EMAIL_AUTOMATIONS_BY_ID,
+    email_automation_setting_keys,
+)
 
-# Delivery-time setting key per registered local automation (the two calendar
+# Every automation id with a real, registered handler (local + email).
+_REGISTERED_IDS = REGISTERED_LOCAL_AUTOMATION_IDS | EMAIL_AUTOMATION_IDS
+
+# Delivery-time setting key per registered automation (the two calendar
 # reminders use their own historical key names).
 _TIME_KEYS = {
     "birthday_reminders": "birthday_reminder_time",
     "daily_language_lesson": "daily_language_lesson_time",
     **{auto_id: auto.time_key for auto_id, auto in SIMPLE_AUTOMATIONS_BY_ID.items()},
+    **{auto_id: auto.time_key for auto_id, auto in EMAIL_AUTOMATIONS_BY_ID.items()},
 }
-_SETTING_KEYS = local_automation_setting_keys()
+_SETTING_KEYS = {**local_automation_setting_keys(), **email_automation_setting_keys()}
 
 
 class AutomationCatalogViewer(ctk.CTkToplevel):
-    def __init__(self, parent, profile_store, scheduler=None, on_automation_toggle=None):
+    def __init__(self, parent, profile_store, scheduler=None, on_automation_toggle=None,
+                 connected_integrations=()):
         super().__init__(parent)
         self.title("Personal Automation Catalog")
         self.geometry("920x780")
@@ -29,6 +39,7 @@ class AutomationCatalogViewer(ctk.CTkToplevel):
         self.profile_store = profile_store
         self.scheduler = scheduler
         self.on_automation_toggle = on_automation_toggle
+        self.connected_integrations = frozenset(connected_integrations)
 
         self.profile = profile_store.get_profile()
         self.global_enabled = bool(self.profile.get("settings", {}).get("personal_automations_enabled", False))
@@ -92,8 +103,8 @@ class AutomationCatalogViewer(ctk.CTkToplevel):
         readiness = automation_readiness(
             item.id,
             profile=profile,
-            connected_integrations=(),
-            registered_handlers=REGISTERED_LOCAL_AUTOMATION_IDS,
+            connected_integrations=self.connected_integrations,
+            registered_handlers=_REGISTERED_IDS,
             master_enabled=bool(settings.get("personal_automations_enabled", False)),
         )
         setting_key = _SETTING_KEYS.get(item.id)
@@ -208,10 +219,12 @@ class AutomationCatalogViewer(ctk.CTkToplevel):
         }.get(item.cadence, item.cadence)
 
 
-def open_automation_catalog_viewer(parent, profile_store, scheduler=None, on_automation_toggle=None):
+def open_automation_catalog_viewer(parent, profile_store, scheduler=None, on_automation_toggle=None,
+                                   connected_integrations=()):
     return AutomationCatalogViewer(
         parent,
         profile_store,
         scheduler=scheduler,
         on_automation_toggle=on_automation_toggle,
+        connected_integrations=connected_integrations,
     )

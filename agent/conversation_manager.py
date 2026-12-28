@@ -28,7 +28,11 @@ from agent.simple_automations import (
     REGISTERED_LOCAL_AUTOMATION_IDS,
     local_automation_setting_keys,
 )
+from agent.email_briefing import EMAIL_AUTOMATIONS, EMAIL_AUTOMATION_IDS, email_automation_setting_keys
 from datetime import datetime as _dt
+
+# Every automation id with a real, registered handler (local + email).
+REGISTERED_AUTOMATION_IDS = REGISTERED_LOCAL_AUTOMATION_IDS | EMAIL_AUTOMATION_IDS
 
 
 class ConversationManager:
@@ -126,6 +130,13 @@ class ConversationManager:
             self._scheduled_execution_ledger_error = str(error)
             print(f"[Scheduler] Durable execution ledger unavailable; scheduled tools blocked: {error}")
 
+        try:
+            from agent.integration_registry import IntegrationConnectionStore
+            self.integration_store = IntegrationConnectionStore()
+        except Exception as error:
+            self.integration_store = None
+            print(f"[Integrations] Connection registry unavailable: {type(error).__name__}")
+
         self.scheduler = JobScheduler(on_job=None)
         self.scheduler.on_job = self._on_scheduled_job
         # Reconcile explicit automation consent before the worker can fire overdue jobs.
@@ -159,6 +170,16 @@ class ConversationManager:
         except Exception as error:
             print(f"[Automations] Profile automation sync failed: {type(error).__name__}")
 
+    def _connected_integrations(self) -> frozenset:
+        """Capabilities backed by a connected, unexpired provider token."""
+        store = getattr(self, "integration_store", None)
+        if store is None:
+            return frozenset()
+        try:
+            return frozenset(store.connected_integrations())
+        except Exception:
+            return frozenset()
+
     def _set_local_automation_enabled(self, setting_key: str, automation_id: str, enabled: bool) -> Dict[str, Any]:
         """Change one explicit local-automation opt-in and reconcile its schedule."""
         if not isinstance(enabled, bool):
@@ -172,8 +193,8 @@ class ConversationManager:
             readiness = automation_readiness(
                 automation_id,
                 profile=profile,
-                connected_integrations=(),
-                registered_handlers=REGISTERED_LOCAL_AUTOMATION_IDS,
+                connected_integrations=self._connected_integrations(),
+                registered_handlers=REGISTERED_AUTOMATION_IDS,
                 master_enabled=settings["personal_automations_enabled"],
             )
             if not readiness["can_enable"]:
@@ -199,8 +220,10 @@ class ConversationManager:
         return self._set_local_automation_enabled("daily_language_lesson_enabled", "daily_language_lesson", enabled)
 
     def set_local_automation_enabled(self, automation_id: str, enabled: bool) -> Dict[str, Any]:
-        """Enable or disable any registered local automation by its id."""
-        setting_key = local_automation_setting_keys().get(str(automation_id))
+        """Enable or disable any registered local or email automation by its id."""
+        keys = local_automation_setting_keys()
+        keys.update(email_automation_setting_keys())
+        setting_key = keys.get(str(automation_id))
         if setting_key is None:
             raise ValueError(f"This automation cannot be enabled yet: {automation_id}")
         return self._set_local_automation_enabled(setting_key, str(automation_id), enabled)
@@ -296,6 +319,28 @@ class ConversationManager:
                 label=auto.label,
                 desired=master and bool(settings.get(auto.setting_key, False)),
                 recurrence=auto.recurrence(local_time=local_time, timezone=settings["timezone"]),
+                blockers=blockers,
+            )
+
+        # Email automations (read-only): require a connected mail provider.
+        connected = self._connected_integrations()
+        for auto in EMAIL_AUTOMATIONS:
+            blockers = []
+            if auto.required_capability not in connected:
+                blockers.append(f"connect an email account ({auto.required_capability})")
+            if not settings["timezone"]:
+                blockers.append("set an IANA timezone in Profile")
+            if not history_ok:
+                blockers.append("scheduler execution history is unavailable")
+            results[auto.id] = self._sync_local_calendar_automation(
+                marker="__automation__:" + auto.id,
+                label=auto.label,
+                desired=master and bool(settings.get(auto.setting_key, False)),
+                recurrence={
+                    "type": "calendar", "frequency": "weekly",
+                    "local_time": settings.get(auto.time_key, auto.default_time),
+                    "timezone": settings["timezone"], "weekdays": list(auto.weekdays),
+                },
                 blockers=blockers,
             )
         return results
@@ -926,6 +971,41 @@ class ConversationManager:
             except Exception:
                 pass
             return True
+        if t in ("email status", "mail status"):
+            statuses = self.email_status()
+            if not statuses:
+                self._log("[Email] Integration registry is unavailable.")
+                return True
+            parts = []
+            for s in statuses:
+                if s["connected"]:
+                    tag = "needs refresh" if s["needs_refresh"] else "ok"
+                    caps = ", ".join(s["capabilities"]) or "none"
+                    parts.append(f"{s['provider']}: {s['account_email']} [{caps}] ({tag})")
+                else:
+                    parts.append(f"{s['provider']}: not connected")
+            self._log("[Email] " + " | ".join(parts))
+            return True
+        if t.startswith("connect email ") or t.startswith("connect mail "):
+            raw = t.split(" ", 2)[2] if len(t.split(" ", 2)) == 3 else ""
+            provider = {"google": "google", "gmail": "google",
+                        "microsoft": "microsoft", "outlook": "microsoft", "ms": "microsoft"}.get(raw.strip())
+            if provider is None:
+                self._log("[Email] Usage: connect email google  |  connect email microsoft")
+                return True
+            self._log(f"[Email] Opening {provider} consent in your browser. Complete sign-in, then return here.")
+            self.start_email_connect(provider)
+            return True
+        if t.startswith("disconnect email ") or t.startswith("disconnect mail "):
+            raw = t.split(" ", 2)[2] if len(t.split(" ", 2)) == 3 else ""
+            provider = {"google": "google", "gmail": "google",
+                        "microsoft": "microsoft", "outlook": "microsoft", "ms": "microsoft"}.get(raw.strip())
+            if provider is None:
+                self._log("[Email] Usage: disconnect email google  |  disconnect email microsoft")
+                return True
+            removed = self.disconnect_email(provider)
+            self._log(f"[Email] Disconnected {provider}." if removed else f"[Email] No {provider} connection found.")
+            return True
         if t.startswith("schedule every ") and " minutes:" in t:
             try:
                 rest = user_text.strip()[len("schedule every "):]
@@ -1194,6 +1274,96 @@ class ConversationManager:
                 pass
             return False
 
+    def _run_email_briefing(self) -> bool:
+        """Read-only: summarize recent work mail from the connected provider."""
+        try:
+            store = getattr(self, "integration_store", None)
+            if store is None:
+                raise RuntimeError("Integration registry is unavailable")
+            from agent.email_reader import (
+                connected_email_provider, ensure_access_token, fetch_recent_messages,
+            )
+            from agent.email_briefing import build_email_briefing_messages
+            provider = connected_email_provider(store)
+            if provider is None:
+                self.on_status("Email briefing: no email account is connected.", "#7F8C8D")
+                return True
+            access_token = ensure_access_token(store, provider)
+            items = fetch_recent_messages(provider, access_token, max_messages=15, newer_than_days=2)
+            if not items:
+                self.on_transcript("[Weekday Email Briefing]\nNo recent work emails were found.")
+                self.on_status("Email briefing: nothing new.", "#1ABC9C")
+                return True
+            messages = build_email_briefing_messages(items)
+            local_client = getattr(self.llm, "client", None)
+            if local_client is None:
+                raise RuntimeError("Local LLM client is unavailable")
+            response = local_client.chat.completions.create(
+                model=self.llm.model, messages=messages, timeout=120
+            )
+            content = response.choices[0].message.content
+            if not isinstance(content, str) or not content.strip():
+                raise RuntimeError("Local model returned empty content")
+            self.on_transcript("[Weekday Email Briefing]\n" + content.strip()[:8000])
+            self.on_status("Weekday email briefing is ready in the transcript.", "#1ABC9C")
+            try:
+                self.on_speak("Your weekday email briefing is ready in the transcript.")
+            except Exception:
+                pass
+            return True
+        except Exception as error:
+            self._log(f"[Automations] Email briefing failed: {type(error).__name__}")
+            try:
+                self.on_status("Email briefing could not be generated; it will be retried.", "#C0392B")
+            except Exception:
+                pass
+            return False
+
+    def connect_email(self, provider: str) -> Dict[str, Any]:
+        """Run the read-only email OAuth consent flow and persist the connection."""
+        store = getattr(self, "integration_store", None)
+        if store is None:
+            raise RuntimeError("Integration registry is unavailable")
+        from agent.email_connect import connect_email as _connect
+        status = _connect(provider, store)
+        try:
+            self.sync_profile_automations()
+        except Exception:
+            pass
+        return status
+
+    def start_email_connect(self, provider: str) -> None:
+        """Run the browser consent flow off the processing thread and report back."""
+        def _worker():
+            try:
+                status = self.connect_email(provider)
+                self._log(
+                    f"[Email] Connected {status.get('account_email')} ({provider}). "
+                    "Enable 'Weekday email briefing' in the Automation Catalog."
+                )
+                self.on_status("Email connected.", "#1ABC9C")
+            except Exception as error:
+                self._log(f"[Email] Connect failed: {error}")
+                self.on_status("Email connect failed.", "#C0392B")
+        threading.Thread(target=_worker, name="email-connect", daemon=True).start()
+
+    def email_status(self) -> List[Dict[str, Any]]:
+        store = getattr(self, "integration_store", None)
+        if store is None:
+            return []
+        return store.list_status()
+
+    def disconnect_email(self, provider: str) -> bool:
+        store = getattr(self, "integration_store", None)
+        if store is None:
+            return False
+        removed = store.disconnect(provider)
+        try:
+            self.sync_profile_automations()
+        except Exception:
+            pass
+        return removed
+
     def _on_scheduled_job(self, job: dict):
         """Run scheduled work without handing tool selection to the LLM.
 
@@ -1227,6 +1397,8 @@ class ConversationManager:
             except Exception as error:
                 self._log(f"[Automations] Birthday reminder failed: {type(error).__name__}")
                 return False
+        if prompt == "__automation__:weekday_work_email_briefing":
+            return self._run_email_briefing()
         if prompt.startswith("__automation__:"):
             auto = SIMPLE_AUTOMATIONS_BY_ID.get(prompt.split(":", 1)[1])
             if auto is not None:

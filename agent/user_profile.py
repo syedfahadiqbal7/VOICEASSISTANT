@@ -22,6 +22,7 @@ from config import BASE_DIR
 from agent.data_protection import DataProtectionError
 from agent.redaction import redact_text
 from agent.simple_automations import SIMPLE_AUTOMATIONS
+from agent.email_briefing import EMAIL_AUTOMATIONS
 from agent.storage import atomic_write_json, load_json
 
 PROFILE_FILE = BASE_DIR / "history" / "user_profile.json"
@@ -72,9 +73,9 @@ DEFAULT_PROFILE: Dict[str, Any] = {
     "birthdays": [],
 }
 
-# Register the enable/time settings for every integration-free local automation.
-# They default disabled (opt-in) exactly like the two calendar reminders above.
-for _auto in SIMPLE_AUTOMATIONS:
+# Register the enable/time settings for local + email automations. They default
+# disabled (opt-in) exactly like the two calendar reminders above.
+for _auto in (*SIMPLE_AUTOMATIONS, *EMAIL_AUTOMATIONS):
     DEFAULT_PROFILE["settings"].setdefault(_auto.setting_key, False)
     DEFAULT_PROFILE["settings"].setdefault(_auto.time_key, _auto.default_time)
 
@@ -250,8 +251,8 @@ class UserProfileStore:
             "daily_language_lesson_time": language_time,
             "timezone": timezone_name,
         }
-        # Integration-free local automations: one bool + one HH:MM time each.
-        for auto in SIMPLE_AUTOMATIONS:
+        # Local + email automations: one bool + one HH:MM time each.
+        for auto in (*SIMPLE_AUTOMATIONS, *EMAIL_AUTOMATIONS):
             enabled_value = settings.get(auto.setting_key, False)
             if not isinstance(enabled_value, bool):
                 raise ValueError(f"{auto.setting_key} must be boolean")

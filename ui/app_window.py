@@ -1792,6 +1792,7 @@ class AgenticVoiceAssistant(ctk.CTk):
                 profile,
                 scheduler=self.conversation.scheduler,
                 on_automation_toggle=_toggle_automation,
+                connected_integrations=self.conversation._connected_integrations(),
             )
         except Exception as error:
             logger.exception("Automation catalog failed to open", extra={"event": "automation.catalog_open_failed"})
