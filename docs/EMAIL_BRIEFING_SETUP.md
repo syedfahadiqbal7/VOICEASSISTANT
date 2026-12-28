@@ -16,6 +16,20 @@ What it will and won't do:
 You need your **own** OAuth app (Google or Microsoft). One provider is enough —
 pick the one your work email uses.
 
+### Also unlocked: on-demand reading (`read_inbox`)
+
+Connecting an account (step 3 below) also enables **on-demand** reading — you do
+not have to wait for the scheduled briefing. Just ask, e.g.:
+
+- _"Show my recent emails"_ · _"Any emails from Indeed today?"_ · _"Check mail from my bank this week"_
+
+The assistant calls the host-side, **read-only** `read_inbox` tool, which lists
+the most recent matching messages (sender, subject, time, preview). Like every
+tool call, each read goes through the approval gate, and the tool can **only**
+read — it can never send, reply, delete, or modify mail. For Gmail your words
+become a Gmail search (so `from:indeed.com` works); for Microsoft the keyword is
+matched against the most recent messages.
+
 ---
 
 ## 1. Register an OAuth app

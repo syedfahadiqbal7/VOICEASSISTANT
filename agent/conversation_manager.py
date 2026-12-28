@@ -837,6 +837,12 @@ class ConversationManager:
                 f"Action: Python Package Installer (Pip)\n"
                 f"Modules to Install: {args.get('modules')}"
             )
+        elif func_name == "read_inbox":
+            q = str(args.get("query") or "").strip()
+            return (
+                "Action: Read recent emails (read-only)\n"
+                + (f"Filter: {q}" if q else "Filter: (recent mail)")
+            )
         return f"Unknown action: {func_name}"
 
 
@@ -930,6 +936,7 @@ class ConversationManager:
             "run", "start", "stop", "execute", "screenshot", "click", "type",
             "search", "download", "kill", "folder", "file", "command", "powershell",
             "docker", "git", "email", "schedule", "read document", "read my",
+            "inbox", "mail",
             "list installed", "list apps", "list skills", "show process",
             "audit my", "ats check", "forjob",
         ]

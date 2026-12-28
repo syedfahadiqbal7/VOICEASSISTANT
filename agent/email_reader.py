@@ -128,16 +128,27 @@ def fetch_account_email(provider: str, access_token: str,
     return email.strip()
 
 
-def fetch_recent_messages(provider: str, access_token: str, *, max_messages: int = 15,
-                          newer_than_days: int = 2,
+def fetch_recent_messages(provider: str, access_token: str, *, query: str = "",
+                          max_messages: int = 15, newer_than_days: int = 2,
                           session: Optional[requests.Session] = None) -> List[Dict[str, str]]:
-    """Return a bounded list of {sender, subject, received, snippet}, read-only."""
+    """Return a bounded list of {sender, subject, received, snippet}, read-only.
+
+    ``query`` is an optional sender/keyword filter. For Google it is merged into
+    the Gmail search expression (e.g. ``from:indeed.com`` or a plain term). For
+    Microsoft Graph, which the briefing path does not use with a query, it is
+    applied as a case-insensitive substring filter over sender/subject/preview
+    of the most recent messages. An empty query leaves behaviour unchanged.
+    """
     spec = provider_spec(provider)
     max_messages = max(1, min(int(max_messages), 25))
+    query = str(query or "").strip()
     if provider == "google":
+        gmail_q = f"newer_than:{int(newer_than_days)}d"
+        if query:
+            gmail_q = f"{query} {gmail_q}"
         listing = _get_json(
             spec["messages_url"], access_token,
-            params={"q": f"newer_than:{int(newer_than_days)}d", "maxResults": max_messages},
+            params={"q": gmail_q, "maxResults": max_messages},
             session=session,
         )
         results: List[Dict[str, str]] = []
@@ -184,4 +195,10 @@ def fetch_recent_messages(provider: str, access_token: str, *, max_messages: int
             "received": msg.get("receivedDateTime", "") or "",
             "snippet": msg.get("bodyPreview", "") or "",
         })
+    if query:
+        needle = query.lower()
+        results = [
+            r for r in results
+            if needle in f"{r['sender']} {r['subject']} {r['snippet']}".lower()
+        ]
     return results

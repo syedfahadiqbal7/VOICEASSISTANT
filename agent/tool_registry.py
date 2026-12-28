@@ -12,6 +12,7 @@ from tools.base import BaseTool
 from tools.file_writer import FileWriterTool
 from tools.powershell_executor import PowerShellExecutorTool
 from tools.pip_installer import PipInstallerTool
+from tools.inbox_reader import InboxReaderTool
 from config import PLUGINS_DIR
 from agent.plugin_marketplace import verify_flat_plugin, SAFE_NO_PERMISSION_PLUGIN_FILES
 from agent.plugin_capability_broker import PluginCapabilityBroker
@@ -312,6 +313,8 @@ class ToolRegistry:
         self.register(FileWriterTool())
         self.register(PowerShellExecutorTool(dry_run=self.dry_run))
         self.register(PipInstallerTool())
+        # Host-side, read-only mailbox lister (tokens never leave the host).
+        self.register(InboxReaderTool())
 
     def set_policy(self, policy) -> None:
         """Attach the host-owned policy engine to every plugin proxy."""
