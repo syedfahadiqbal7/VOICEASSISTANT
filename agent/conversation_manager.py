@@ -934,6 +934,15 @@ class ConversationManager:
                 "Append-only — your manually edited rows are left untouched; "
                 "the Dashboard formulas and charts are preserved."
             )
+        elif func_name == "cover_letter":
+            who = str(args.get("company") or args.get("title") or "the role").strip()
+            fmt = str(args.get("format") or "both").strip()
+            return (
+                "Action: Write a tailored cover letter to a file\n"
+                f"For: {who}  |  Format: {fmt}\n"
+                "Saved under Desktop/ForJob/Applications/. Uses only your real profile "
+                "facts; nothing is submitted."
+            )
         elif func_name == "email_send":
             to = str(args.get("to") or "(missing recipient)").strip()
             subject = str(args.get("subject") or "(no subject)").strip()

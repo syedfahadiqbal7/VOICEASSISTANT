@@ -60,6 +60,25 @@ def _documents(*parts: str) -> str:
     return str((home / "Documents").joinpath(*parts)).replace("\\", "/")
 
 
+def _career_job_args(g: str) -> Dict[str, Any]:
+    """Extract optional {job_id} or {title, company} from a career goal phrase."""
+    args: Dict[str, Any] = {}
+    mjob = re.search(r"\bjob\s*(?:id\s*)?[:#]?\s*([A-Za-z0-9_-]{6,})\b", g, re.I)
+    if mjob:
+        args["job_id"] = mjob.group(1)
+        return args
+    mrole = re.search(
+        r"(?:for|as)\s+(?:a|an|the)?\s*([A-Za-z][A-Za-z0-9 /&.+#-]{2,60}?)\s+"
+        r"(?:role|position|job)", g, re.I,
+    )
+    if mrole:
+        args["title"] = mrole.group(1).strip()
+    mcomp = re.search(r"\bat\s+([A-Za-z][A-Za-z0-9 &.'-]{1,60})", g)
+    if mcomp:
+        args["company"] = mcomp.group(1).strip()
+    return args
+
+
 class OutcomeCompiler:
     """
     Compile outcome-style goals into planner plans.
@@ -125,6 +144,21 @@ class OutcomeCompiler:
                     "id": 1, "title": "Prepare interview questions and talking points",
                     "tool": "interview_prep", "arguments": args, "risk": "low",
                 }],
+            }
+
+        # 0a2) Career: application prep pack (read-only) + cover letter (file write).
+        if "cover letter" in low or "coverletter" in low:
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{"id": 1, "title": "Write a tailored cover letter",
+                           "tool": "cover_letter", "arguments": _career_job_args(g), "risk": "low"}],
+            }
+        if "application prep" in low or "prepare my application" in low or "prep my application" in low \
+           or ("application" in low and any(w in low for w in ("prep", "prepare", "pack"))):
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{"id": 1, "title": "Assemble application prep pack",
+                           "tool": "application_prep", "arguments": _career_job_args(g), "risk": "low"}],
             }
 
         # 0b) Career: recruiter / interview email triage (read-only, run-now).

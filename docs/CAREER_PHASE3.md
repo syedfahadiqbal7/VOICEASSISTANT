@@ -93,3 +93,33 @@ sender (payload shape, bad recipient, auth-error message), send-scope gating and
 opt-in `requested_scopes`; the `email_send` tool (no-send-provider, success,
 validation); and the recurring scan (registration/settings, handler reports &
 never sends, prompt routing, gate display text).
+
+## Application prep — cover letter + prep pack
+
+Builders: `agent/cover_letter.py` (pure, stdlib). Tools: `tools/application_tools.py`.
+
+- **`application_prep`** (read-only) — for a saved `job_id` or a pasted role, returns:
+  match summary, a CV recommendation, a cover-letter draft, answers to common
+  application questions pulled **only from the profile**, and an apply checklist.
+  Anything the profile lacks (notice period, visa, salary, work mode) is shown as
+  `[ADD TO YOUR PROFILE]` — **never fabricated**.
+- **`cover_letter`** (MUTATING → security gate) — writes a tailored, honest cover
+  letter (`.docx`/`.pdf`, or `text`) to `Desktop/ForJob/Applications/`, confined to
+  the user's home folder. Uses real profile facts (name, headline, years, matched
+  skills, real experience highlights) — no invented metrics. `email`/`phone` are
+  call-only (printed on the letter, never stored).
+
+Routing is deterministic (`outcome_compiler`, no LLM): "cover letter …" →
+`cover_letter`; "application prep / prepare my application …" → `application_prep`;
+both extract `job_id` or `title`/`company` from the phrase. Interview-prep routing
+is unaffected.
+
+**No submission path.** These tools prepare materials; the user applies on the
+employer's portal themselves. External-portal auto-fill is intentionally not built
+(brittle + submission-risk). After applying, mark the job with `job_set_status`.
+
+### Tests — `tests/test_application_prep.py`
+Cover-letter tailoring + honesty (real highlights, no fabrication, generic without
+a job); application answers flagging missing fields; pack render sections; the
+read-only `application_prep` tool; `cover_letter` text/docx output, **home-folder
+confinement** (rejects out-of-home paths); and deterministic routing.

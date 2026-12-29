@@ -166,6 +166,7 @@ class PlanExecutor:
             "job_discover",
             "job_tracker_sync",
             "email_send",
+            "cover_letter",
             "execute_powershell_admin",
             "install_python_dependencies",
             "screen_controller",
@@ -384,6 +385,7 @@ class PlanExecutor:
         "job_sources_status",
         "interview_prep",
         "recruiter_triage",
+        "application_prep",
     }
 
     def _can_auto_approve_read_tool(self, tool_name: str, risk: str) -> bool:
