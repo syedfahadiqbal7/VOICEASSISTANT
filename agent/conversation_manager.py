@@ -878,6 +878,14 @@ class ConversationManager:
                 "Uses official Adzuna/Jooble APIs and your read-only email alerts. "
                 "Only generic search terms are sent (no name/email). No applications are submitted."
             )
+        elif func_name == "job_tracker_sync":
+            dest = str(args.get("path") or "Desktop/ForJob/Tracker/ForJob_Master_Job_Tracker.xlsx").strip()
+            return (
+                "Action: Write discovered jobs into your ForJob Excel tracker\n"
+                f"Workbook: {dest}\n"
+                "Append-only — your manually edited rows are left untouched; "
+                "the Dashboard formulas and charts are preserved."
+            )
         return f"Unknown action: {func_name}"
 
 

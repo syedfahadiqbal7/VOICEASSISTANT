@@ -164,6 +164,7 @@ class PlanExecutor:
             "job_save",
             "job_set_status",
             "job_discover",
+            "job_tracker_sync",
             "execute_powershell_admin",
             "install_python_dependencies",
             "screen_controller",

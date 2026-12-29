@@ -70,9 +70,23 @@ no application is ever submitted without explicit per-application approval.
 - `job_sources_status` — **read-only**: show which sources are configured /
   enabled and how to set up the rest (reveals no secrets).
 
-All six tools are registered in `tool_registry._register_default_tools`.
-`job_save` / `job_set_status` / `job_discover` are marked mutating in
-`plan_executor` with clear approval text in
+### 6. Excel tracker sync — `tools/job_tracker_sync.py` (`job_tracker_sync`)
+- **Mutating** (gated): writes jobs from the store into the **Job Applications**
+  sheet of the ForJob tracker workbook (`forjob_tracker` plugin's output).
+- **Append-only, never clobber.** Adds rows only for jobs not already present
+  (matched by Job ID or Original Job URL); rows you edited by hand (status,
+  notes, interview stages) are never touched. Re-syncing is idempotent.
+- **Preserves the workbook** — Dashboard formulas, dropdown validations and the
+  status/country charts survive the round-trip (a test asserts chart count is
+  unchanged). Maps store status → the sheet's Status dropdown values
+  (new→Discovered, interested→Shortlisted, applied→Applied, rejected→Rejected,
+  archived→Withdrawn) and fills Country/Work Mode/Score best-effort.
+- Refuses if the tracker does not exist (run `forjob_create_tracker` first) —
+  it never creates a chart-less copy. Output confined to your home folder.
+
+The seven tools are registered in `tool_registry._register_default_tools`.
+`job_save` / `job_set_status` / `job_discover` / `job_tracker_sync` are marked
+mutating in `plan_executor` with clear approval text in
 `conversation_manager._build_display_text`; `job_score` / `job_list` /
 `job_sources_status` are read-only auto-approved in plans.
 
@@ -83,6 +97,8 @@ All six tools are registered in `tool_registry._register_default_tools`.
 3. Check setup: "why did discovery find nothing?" → `job_sources_status`.
 4. Track by hand: "save this job" → `job_save` → appears in `job_list`.
 5. Update: "mark the architect role as applied" → `job_set_status`.
+6. Sync to Excel: "add my jobs to the ForJob tracker" → `job_tracker_sync`
+   (create the tracker first with `forjob_create_tracker`).
 
 ## Setup (discovery sources, optional)
 Discovery works with zero setup for email alerts (needs a connected mailbox);
@@ -107,11 +123,12 @@ Keys are never written to disk or committed. Adzuna has no UAE endpoint — set
   non-job-link rejection), the read-only Gmail body fetch, `discover`
   orchestration (unconfigured / disabled / aggregate), and the `job_discover` /
   `job_sources_status` tools.
+- `tests/test_job_tracker_sync.py` — against a real tracker built by the plugin:
+  append + preserve charts/dropdowns, idempotent re-sync, no clobbering of manual
+  edits, missing-tracker and out-of-home-path errors, and status-map validity.
 
 ## Next (not yet built)
-- Application tracking automation and Excel tracker auto-sync (write discovered
-  jobs into the ForJob workbook).
 - Recurring discovery automation (the catalog's `job_search_mon_thu` entry),
-  wired to `job_discover` once the user opts in.
+  wired to `job_discover` + `job_tracker_sync` once the user opts in.
 - Interview prep and recruitment-email automation (always explicit approval;
   never auto-apply).

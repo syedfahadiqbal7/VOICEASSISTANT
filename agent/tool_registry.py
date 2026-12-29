@@ -21,6 +21,7 @@ from tools.job_tools import (
     JobScoreTool, JobSaveTool, JobListTool, JobSetStatusTool,
     JobDiscoverTool, JobSourcesStatusTool,
 )
+from tools.job_tracker_sync import JobTrackerSyncTool
 from config import PLUGINS_DIR
 from agent.plugin_marketplace import verify_flat_plugin, SAFE_NO_PERMISSION_PLUGIN_FILES
 from agent.plugin_capability_broker import PluginCapabilityBroker
@@ -336,6 +337,7 @@ class ToolRegistry:
         self.register(JobSetStatusTool())
         self.register(JobDiscoverTool())
         self.register(JobSourcesStatusTool())
+        self.register(JobTrackerSyncTool())
 
     def set_policy(self, policy) -> None:
         """Attach the host-owned policy engine to every plugin proxy."""
