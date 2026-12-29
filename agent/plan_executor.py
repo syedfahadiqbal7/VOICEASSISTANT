@@ -386,6 +386,8 @@ class PlanExecutor:
         "interview_prep",
         "recruiter_triage",
         "application_prep",
+        "company_research",
+        "offer_evaluate",
     }
 
     def _can_auto_approve_read_tool(self, tool_name: str, risk: str) -> bool:
