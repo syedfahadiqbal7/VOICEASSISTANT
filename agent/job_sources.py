@@ -514,3 +514,67 @@ def discover(queries: List[str], location: str = "", *,
                 report["email"] = {"status": "error", "count": 0, "error": str(exc)[:200]}
 
     return {"jobs": jobs, "sources": report}
+
+
+def any_source_available(config: Optional[Dict[str, Any]] = None,
+                         integration_store=None) -> bool:
+    """True if at least one discovery source can actually run.
+
+    A source is usable when it is enabled AND reachable: Adzuna/Jooble need their
+    env keys; email needs a connected mailbox. Used to gate the recurring
+    automation so it is not scheduled with nothing to query.
+    """
+    cfg = config or load_config()
+    if cfg.get("adzuna", {}).get("enabled", True) and _adzuna_keys() is not None:
+        return True
+    if cfg.get("jooble", {}).get("enabled", True) and _jooble_key() is not None:
+        return True
+    if cfg.get("email", {}).get("enabled", True):
+        try:
+            from agent.integration_registry import IntegrationConnectionStore
+            from agent.email_reader import connected_email_provider
+            store = integration_store or IntegrationConnectionStore()
+            if connected_email_provider(store) is not None:
+                return True
+        except Exception:
+            return False
+    return False
+
+
+def discover_and_store(profile: Dict[str, Any], job_store, queries: List[str],
+                       location: str = "", *, config: Optional[Dict[str, Any]] = None,
+                       sources: Optional[List[str]] = None, limit_per_source: int = 20,
+                       integration_store=None) -> Dict[str, Any]:
+    """Run discovery, score every hit against ``profile``, and save to the store.
+
+    Shared by the ``job_discover`` tool and the recurring discovery automation so
+    both score and persist identically. Returns ``{added, updated, sources, top,
+    scored}``. Never contacts a job board beyond the official search APIs and
+    never applies to anything.
+    """
+    from agent.job_matcher import score_job
+
+    result = discover(queries, location, sources=sources,
+                      limit_per_source=limit_per_source, config=config,
+                      integration_store=integration_store)
+    scored: List[Dict[str, Any]] = []
+    for job in result.get("jobs") or []:
+        try:
+            s = score_job(profile, job)
+            job.update({
+                "score": s["score"], "matched_skills": s["matched_skills"],
+                "missing_skills": s["missing_skills"], "fit_reasons": s["fit_reasons"],
+            })
+        except Exception:
+            pass
+        scored.append(job)
+
+    if scored:
+        counts = job_store.bulk_add(scored)
+    else:
+        counts = {"added": 0, "updated": 0}
+    top = sorted(scored, key=lambda j: (j.get("score") or 0), reverse=True)[:8]
+    return {
+        "added": counts["added"], "updated": counts["updated"],
+        "sources": result.get("sources") or {}, "top": top, "scored": scored,
+    }

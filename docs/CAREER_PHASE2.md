@@ -90,6 +90,31 @@ mutating in `plan_executor` with clear approval text in
 `conversation_manager._build_display_text`; `job_score` / `job_list` /
 `job_sources_status` are read-only auto-approved in plans.
 
+### 7. Recurring discovery automation — `job_search_mon_thu`
+- **Opt-in, runs Monday & Thursday** while the desktop app is open. Defined in
+  `agent/job_discovery_automation.py`; settings (`job_discovery_enabled` +
+  `job_discovery_time`) auto-register in `user_profile` like the other
+  automations and default **disabled**.
+- **What it does on each run** (`ConversationManager._run_job_discovery_automation`):
+  discovers from the configured read-only sources (Adzuna/Jooble + email alerts),
+  scores every hit against the Master Career Profile, saves the matches to the
+  encrypted job store (dedup = idempotent re-runs), then reports the count and
+  top matches in the transcript. The shared `job_sources.discover_and_store`
+  helper is used by both this handler and the `job_discover` tool.
+- **It never writes the Excel tracker.** File writes are never auto-approved on a
+  schedule (CLAUDE.md), so the workbook sync stays a manual, gated action — the
+  run's report ends with "say *sync jobs to tracker*" so you trigger
+  `job_tracker_sync` yourself when you want.
+- **Enable gate** (`sync_profile_automations`): needs master personal-automations
+  consent, an IANA timezone, `career.target_roles` + `career.preferred_locations`
+  in the user profile, and at least one usable source
+  (`job_sources.any_source_available`: an Adzuna/Jooble key **or** a connected
+  mailbox) — otherwise it reports an honest blocker and stays off. The catalog's
+  `job_search_mon_thu` entry no longer lists a `job_sources` integration (there is
+  no such connector); source availability is checked here at enable time instead.
+- Toggle it from the Automations catalog UI, or `set_job_discovery_enabled(...)` /
+  `set_local_automation_enabled("job_search_mon_thu", ...)`.
+
 ## How to use
 1. Score a posting: paste a JD and ask "is this a good fit?" → `job_score`.
 2. Find jobs: "find me solution architect jobs in Dubai" → `job_discover`
@@ -99,6 +124,9 @@ mutating in `plan_executor` with clear approval text in
 5. Update: "mark the architect role as applied" → `job_set_status`.
 6. Sync to Excel: "add my jobs to the ForJob tracker" → `job_tracker_sync`
    (create the tracker first with `forjob_create_tracker`).
+7. Automate discovery: enable **Job discovery (Mon & Thu)** in the Automations
+   catalog → each Monday/Thursday it discovers, scores and saves matches and
+   reports them (Excel sync stays step 6, by hand).
 
 ## Setup (discovery sources, optional)
 Discovery works with zero setup for email alerts (needs a connected mailbox);
@@ -126,9 +154,12 @@ Keys are never written to disk or committed. Adzuna has no UAE endpoint — set
 - `tests/test_job_tracker_sync.py` — against a real tracker built by the plugin:
   append + preserve charts/dropdowns, idempotent re-sync, no clobbering of manual
   edits, missing-tracker and out-of-home-path errors, and status-map validity.
+- `tests/test_job_discovery_automation.py` — settings registration/validation,
+  the catalog integration fix, `any_source_available`, the shared
+  `discover_and_store` helper (score + save + idempotent), schedule enable/disable
+  + blockers (no source / missing career fields), and the scheduled handler
+  (reports, speaks, and never writes the Excel tracker) + prompt routing.
 
 ## Next (not yet built)
-- Recurring discovery automation (the catalog's `job_search_mon_thu` entry),
-  wired to `job_discover` + `job_tracker_sync` once the user opts in.
 - Interview prep and recruitment-email automation (always explicit approval;
   never auto-apply).

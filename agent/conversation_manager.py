@@ -29,10 +29,13 @@ from agent.simple_automations import (
     local_automation_setting_keys,
 )
 from agent.email_briefing import EMAIL_AUTOMATIONS, EMAIL_AUTOMATION_IDS, email_automation_setting_keys
+from agent.job_discovery_automation import JOB_DISCOVERY_AUTOMATION, JOB_DISCOVERY_AUTOMATION_IDS
 from datetime import datetime as _dt
 
-# Every automation id with a real, registered handler (local + email).
-REGISTERED_AUTOMATION_IDS = REGISTERED_LOCAL_AUTOMATION_IDS | EMAIL_AUTOMATION_IDS
+# Every automation id with a real, registered handler (local + email + career).
+REGISTERED_AUTOMATION_IDS = (
+    REGISTERED_LOCAL_AUTOMATION_IDS | EMAIL_AUTOMATION_IDS | JOB_DISCOVERY_AUTOMATION_IDS
+)
 
 
 class ConversationManager:
@@ -219,10 +222,17 @@ class ConversationManager:
     def set_daily_language_lesson_enabled(self, enabled: bool) -> Dict[str, Any]:
         return self._set_local_automation_enabled("daily_language_lesson_enabled", "daily_language_lesson", enabled)
 
+    def set_job_discovery_enabled(self, enabled: bool) -> Dict[str, Any]:
+        """Opt in/out of the recurring Mon/Thu job-discovery automation."""
+        return self._set_local_automation_enabled(
+            JOB_DISCOVERY_AUTOMATION.setting_key, JOB_DISCOVERY_AUTOMATION.id, enabled
+        )
+
     def set_local_automation_enabled(self, automation_id: str, enabled: bool) -> Dict[str, Any]:
         """Enable or disable any registered local or email automation by its id."""
         keys = local_automation_setting_keys()
         keys.update(email_automation_setting_keys())
+        keys[JOB_DISCOVERY_AUTOMATION.id] = JOB_DISCOVERY_AUTOMATION.setting_key
         setting_key = keys.get(str(automation_id))
         if setting_key is None:
             raise ValueError(f"This automation cannot be enabled yet: {automation_id}")
@@ -343,6 +353,44 @@ class ConversationManager:
                 },
                 blockers=blockers,
             )
+
+        # Career: recurring job discovery (Mon & Thu). It discovers, scores and
+        # saves matches to the encrypted job store and then notifies. It never
+        # writes the Excel tracker — file writes are never auto-approved on a
+        # schedule, so syncing to the workbook stays a manual, gated action.
+        job_auto = JOB_DISCOVERY_AUTOMATION
+        career = profile.get("career") or {}
+        job_blockers: List[str] = []
+        if not career.get("target_roles"):
+            job_blockers.append("add career → target roles in Profile")
+        if not career.get("preferred_locations"):
+            job_blockers.append("add career → preferred locations in Profile")
+        if not settings["timezone"]:
+            job_blockers.append("set an IANA timezone in Profile")
+        if not history_ok:
+            job_blockers.append("scheduler execution history is unavailable")
+        if not job_blockers:
+            try:
+                from agent import job_sources
+                if not job_sources.any_source_available(
+                    integration_store=getattr(self, "integration_store", None)
+                ):
+                    job_blockers.append(
+                        "configure a job source (set an Adzuna/Jooble API key or connect an email account)"
+                    )
+            except Exception:
+                job_blockers.append("job discovery sources are unavailable")
+        results[job_auto.id] = self._sync_local_calendar_automation(
+            marker="__automation__:" + job_auto.id,
+            label=job_auto.label,
+            desired=master and bool(settings.get(job_auto.setting_key, False)),
+            recurrence={
+                "type": "calendar", "frequency": "weekly",
+                "local_time": settings.get(job_auto.time_key, job_auto.default_time),
+                "timezone": settings["timezone"], "weekdays": list(job_auto.weekdays),
+            },
+            blockers=job_blockers,
+        )
         return results
 
     def _ts(self) -> str:
@@ -1374,6 +1422,88 @@ class ConversationManager:
                 pass
             return False
 
+    def _run_job_discovery_automation(self) -> bool:
+        """Discover, score and save fresh job matches (Mon & Thu).
+
+        Sources are read-only (Adzuna/Jooble search APIs + email job-alerts).
+        Results are scored against the Master Career Profile and saved to the
+        encrypted job store, then the top matches are reported. This NEVER writes
+        the Excel tracker: file writes are never auto-approved on a schedule, so
+        syncing to the workbook stays a manual, gated action the user runs.
+        """
+        try:
+            from agent.career_profile import CareerProfileStore
+            from agent.job_store import JobStore
+            from agent import job_sources
+
+            career_store = CareerProfileStore()
+            profile = career_store.get_profile()
+
+            # Build the search from the Master profile, falling back to the
+            # lightweight user-profile career preferences.
+            try:
+                queries = list(career_store.target_roles() or [])
+            except Exception:
+                queries = []
+            prefs = profile.get("preferences") or {}
+            locs = prefs.get("preferred_locations") or []
+            location = str(locs[0]) if locs else ""
+            if (not queries or not location) and self.profile is not None:
+                try:
+                    up_career = self.profile.get_profile().get("career") or {}
+                except Exception:
+                    up_career = {}
+                if not queries:
+                    queries = list(up_career.get("target_roles") or [])
+                if not location:
+                    up_locs = up_career.get("preferred_locations") or []
+                    location = str(up_locs[0]) if up_locs else ""
+            if not queries:
+                self.on_status("Job discovery: add target roles to your career profile first.", "#7F8C8D")
+                return True
+
+            result = job_sources.discover_and_store(
+                profile, JobStore(), queries, location,
+                integration_store=getattr(self, "integration_store", None),
+            )
+            added, updated = result["added"], result["updated"]
+
+            lines = [f"[Job Discovery] {added} new, {updated} updated for: {', '.join(queries[:4])}"]
+            active = [
+                f"{name} ({rep.get('count', 0)})"
+                for name, rep in (result.get("sources") or {}).items()
+                if rep.get("status") == "ok"
+            ]
+            if active:
+                lines.append("Sources: " + ", ".join(active))
+            for job in (result.get("top") or [])[:5]:
+                score = job.get("score")
+                sc = f"{score:.0f}% " if isinstance(score, (int, float)) else ""
+                title = (job.get("title") or "role")[:60]
+                company = f" — {job.get('company')}" if job.get("company") else ""
+                where = f" [{job.get('location')}]" if job.get("location") else ""
+                lines.append(f"  \u2022 {sc}{title}{company}{where}")
+            if added or updated:
+                lines.append("Say 'sync jobs to tracker' to add them to your Excel tracker.")
+            else:
+                lines.append("No new roles this run.")
+
+            self.on_transcript("\n".join(lines))
+            self.on_status(f"Job discovery: {added} new, {updated} updated.", "#1ABC9C")
+            try:
+                if added:
+                    self.on_speak(f"Job discovery found {added} new role{'s' if added != 1 else ''}.")
+            except Exception:
+                pass
+            return True
+        except Exception as error:
+            self._log(f"[Automations] Job discovery failed: {type(error).__name__}")
+            try:
+                self.on_status("Job discovery could not run; it will be retried.", "#C0392B")
+            except Exception:
+                pass
+            return False
+
     def connect_email(self, provider: str) -> Dict[str, Any]:
         """Run the read-only email OAuth consent flow and persist the connection."""
         store = getattr(self, "integration_store", None)
@@ -1533,6 +1663,8 @@ class ConversationManager:
                 return False
         if prompt == "__automation__:weekday_work_email_briefing":
             return self._run_email_briefing()
+        if prompt == "__automation__:job_search_mon_thu":
+            return self._run_job_discovery_automation()
         if prompt.startswith("__automation__:"):
             auto = SIMPLE_AUTOMATIONS_BY_ID.get(prompt.split(":", 1)[1])
             if auto is not None:

@@ -384,7 +384,6 @@ class JobDiscoverTool(_JobToolBase):
                 limit: Any = 20, **_ignored) -> Dict[str, Any]:
         try:
             from agent import job_sources
-            from agent.job_matcher import score_job
             store = self._profile()
             profile = store.get_profile()
         except Exception as exc:
@@ -407,32 +406,14 @@ class JobDiscoverTool(_JobToolBase):
 
         source_list = [s.strip().lower() for s in sources.split(",") if s.strip()] or None
         try:
-            result = job_sources.discover(
-                queries, location, sources=source_list,
-                limit_per_source=int(_num(limit) or 20), config=cfg,
+            result = job_sources.discover_and_store(
+                profile, self._jobs(), queries, location,
+                sources=source_list, limit_per_source=int(_num(limit) or 20), config=cfg,
             )
         except Exception as exc:
             return {"content": f"Discovery failed: {exc}", "is_error": True}
 
-        raw_jobs = result.get("jobs") or []
-        scored: List[Dict[str, Any]] = []
-        for job in raw_jobs:
-            try:
-                s = score_job(profile, job)
-                job.update({
-                    "score": s["score"], "matched_skills": s["matched_skills"],
-                    "missing_skills": s["missing_skills"], "fit_reasons": s["fit_reasons"],
-                })
-            except Exception:
-                pass
-            scored.append(job)
-
-        try:
-            counts = self._jobs().bulk_add(scored) if scored else {"added": 0, "updated": 0}
-        except Exception as exc:
-            return {"content": f"Found {len(scored)} jobs but could not save them: {exc}",
-                    "is_error": True}
-
+        counts = {"added": result["added"], "updated": result["updated"]}
         lines = [
             f"Discovery complete for: {', '.join(queries)}"
             + (f"  (location: {location})" if location else ""),
@@ -444,7 +425,7 @@ class JobDiscoverTool(_JobToolBase):
             extra = f" — {rep['error']}" if rep.get("error") else ""
             lines.append(f"  • {name}: {rep.get('status')} ({rep.get('count', 0)}){extra}")
 
-        top = sorted(scored, key=lambda j: (j.get("score") or 0), reverse=True)[:8]
+        top = result.get("top") or []
         if top:
             lines += ["", "Top matches:"]
             for j in top:

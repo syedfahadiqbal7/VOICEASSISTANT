@@ -14,9 +14,15 @@ from agent.email_briefing import (
     EMAIL_AUTOMATIONS_BY_ID,
     email_automation_setting_keys,
 )
+from agent.job_discovery_automation import (
+    JOB_DISCOVERY_AUTOMATION,
+    JOB_DISCOVERY_AUTOMATION_IDS,
+)
 
-# Every automation id with a real, registered handler (local + email).
-_REGISTERED_IDS = REGISTERED_LOCAL_AUTOMATION_IDS | EMAIL_AUTOMATION_IDS
+# Every automation id with a real, registered handler (local + email + career).
+_REGISTERED_IDS = (
+    REGISTERED_LOCAL_AUTOMATION_IDS | EMAIL_AUTOMATION_IDS | JOB_DISCOVERY_AUTOMATION_IDS
+)
 
 # Delivery-time setting key per registered automation (the two calendar
 # reminders use their own historical key names).
@@ -25,8 +31,13 @@ _TIME_KEYS = {
     "daily_language_lesson": "daily_language_lesson_time",
     **{auto_id: auto.time_key for auto_id, auto in SIMPLE_AUTOMATIONS_BY_ID.items()},
     **{auto_id: auto.time_key for auto_id, auto in EMAIL_AUTOMATIONS_BY_ID.items()},
+    JOB_DISCOVERY_AUTOMATION.id: JOB_DISCOVERY_AUTOMATION.time_key,
 }
-_SETTING_KEYS = {**local_automation_setting_keys(), **email_automation_setting_keys()}
+_SETTING_KEYS = {
+    **local_automation_setting_keys(),
+    **email_automation_setting_keys(),
+    JOB_DISCOVERY_AUTOMATION.id: JOB_DISCOVERY_AUTOMATION.setting_key,
+}
 
 
 class AutomationCatalogViewer(ctk.CTkToplevel):
