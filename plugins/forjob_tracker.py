@@ -19,8 +19,9 @@ class ForJobCreateTrackerTool(BaseTool):
     def description(self) -> str:
         return (
             "Create the ForJob_Master_Job_Tracker.xlsx workbook under "
-            "Desktop/ForJob/Tracker/ with Dashboard, Job Applications, Read Me, "
-            "Interview Preparation, and Follow-ups sheets. "
+            "Desktop/ForJob/Tracker/ with Dashboard (live formulas + status and "
+            "country charts), Job Applications, Read Me, Interview Preparation, "
+            "Follow-ups, and Company & Salary Research sheets. "
             "Use when user asks to create the ForJob Excel job tracker."
         )
 
@@ -43,6 +44,7 @@ class ForJobCreateTrackerTool(BaseTool):
             from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
             from openpyxl.utils import get_column_letter
             from openpyxl.worksheet.datavalidation import DataValidation
+            from openpyxl.chart import BarChart, PieChart, Reference
         except ImportError:
             return {
                 "content": "openpyxl not installed. Run: pip install openpyxl",
@@ -77,6 +79,14 @@ class ForJobCreateTrackerTool(BaseTool):
                     )
                     cell.border = thin
 
+            STATUS_LIST = [
+                "Discovered", "Shortlisted", "CV Prepared", "Awaiting Approval",
+                "Applied", "Assessment", "Interview Scheduled", "Interview Completed",
+                "Offer Received", "Rejected", "Withdrawn", "No Response", "Position Closed",
+            ]
+            COUNTRY_LIST = ["UAE", "Europe", "Pakistan", "Remote", "Other"]
+            JA = "'Job Applications'"  # sheet referenced by the live formulas
+
             # Dashboard
             ws = wb.active
             ws.title = "Dashboard"
@@ -87,20 +97,82 @@ class ForJobCreateTrackerTool(BaseTool):
             ws["B3"] = "Value"
             ws["C3"] = "Definition"
             style_header(ws, 3, 3)
+            # (label, live formula over the Job Applications sheet, definition)
             metrics = [
-                ("Jobs Discovered", "Rows with a company name"),
-                ("Shortlisted", "Currently shortlisted"),
-                ("Awaiting Approval", "Prepared but not submitted"),
-                ("Verified Applications", "Applied with verified confirmation"),
-                ("Interviews Scheduled", "Upcoming interviews"),
-                ("Offers Received", "Offers recorded"),
-                ("Rejected", "Rejected applications"),
-                ("No Response", "No response status"),
+                ("Jobs Discovered", f"=COUNTIF({JA}!$B$2:$B$500,\"?*\")", "Rows with a company name"),
+                ("Shortlisted", f"=COUNTIF({JA}!$Q$2:$Q$500,\"Shortlisted\")", "Currently shortlisted"),
+                ("Awaiting Approval", f"=COUNTIF({JA}!$Q$2:$Q$500,\"Awaiting Approval\")", "Prepared but not submitted"),
+                ("Verified Applications", f"=COUNTIF({JA}!$R$2:$R$500,\"Yes\")", "Applied with verified confirmation"),
+                ("Interviews Scheduled", f"=COUNTIF({JA}!$Q$2:$Q$500,\"Interview Scheduled\")", "Upcoming interviews"),
+                ("Offers Received", f"=COUNTIF({JA}!$Q$2:$Q$500,\"Offer Received\")", "Offers recorded"),
+                ("Rejected", f"=COUNTIF({JA}!$Q$2:$Q$500,\"Rejected\")", "Rejected applications"),
+                ("No Response", f"=COUNTIF({JA}!$Q$2:$Q$500,\"No Response\")", "No response status"),
+                ("Average Match Score", f"=IFERROR(ROUND(AVERAGE({JA}!$H$2:$H$500),0),0)", "Mean of Match Score (%)"),
             ]
-            for i, (m, d) in enumerate(metrics, start=4):
+            for i, (m, formula, d) in enumerate(metrics, start=4):
                 ws.cell(row=i, column=1, value=m).border = thin
-                ws.cell(row=i, column=2, value="").border = thin
+                ws.cell(row=i, column=2, value=formula).border = thin
                 ws.cell(row=i, column=3, value=d).border = thin
+
+            # Status breakdown helper table (feeds the bar chart).
+            s_hdr = 4 + len(metrics) + 1  # one blank row after the metrics block
+            ws.cell(row=s_hdr, column=1, value="Status").border = thin
+            ws.cell(row=s_hdr, column=2, value="Count").border = thin
+            style_header(ws, s_hdr, 2)
+            for idx, status in enumerate(STATUS_LIST):
+                r = s_hdr + 1 + idx
+                ws.cell(row=r, column=1, value=status).border = thin
+                ws.cell(row=r, column=2,
+                        value=f"=COUNTIF({JA}!$Q$2:$Q$500,$A{r})").border = thin
+            s_last = s_hdr + len(STATUS_LIST)
+
+            # Country distribution helper table (feeds the pie chart).
+            c_hdr = s_last + 2
+            ws.cell(row=c_hdr, column=1, value="Country").border = thin
+            ws.cell(row=c_hdr, column=2, value="Count").border = thin
+            style_header(ws, c_hdr, 2)
+            for idx, country in enumerate(COUNTRY_LIST):
+                r = c_hdr + 1 + idx
+                ws.cell(row=r, column=1, value=country).border = thin
+                ws.cell(row=r, column=2,
+                        value=f"=COUNTIF({JA}!$D$2:$D$500,$A{r})").border = thin
+            c_last = c_hdr + len(COUNTRY_LIST)
+
+            # Charts (Excel recomputes them live as the tracker fills).
+            status_chart = BarChart()
+            status_chart.type = "col"
+            status_chart.title = "Applications by status"
+            status_chart.add_data(
+                Reference(ws, min_col=2, min_row=s_hdr, max_row=s_last),
+                titles_from_data=True,
+            )
+            status_chart.set_categories(
+                Reference(ws, min_col=1, min_row=s_hdr + 1, max_row=s_last)
+            )
+            status_chart.legend = None
+            status_chart.roundedCorners = False
+            status_chart.x_axis.delete = False
+            status_chart.y_axis.delete = False
+            status_chart.height = 8
+            status_chart.width = 16
+            ws.add_chart(status_chart, "E3")
+
+            country_chart = PieChart()
+            country_chart.title = "Applications by country"
+            country_chart.add_data(
+                Reference(ws, min_col=2, min_row=c_hdr, max_row=c_last),
+                titles_from_data=True,
+            )
+            country_chart.set_categories(
+                Reference(ws, min_col=1, min_row=c_hdr + 1, max_row=c_last)
+            )
+            country_chart.roundedCorners = False
+            if country_chart.legend is not None:
+                country_chart.legend.overlay = False
+            country_chart.height = 8
+            country_chart.width = 16
+            ws.add_chart(country_chart, "E20")
+
             ws.column_dimensions["A"].width = 24
             ws.column_dimensions["B"].width = 12
             ws.column_dimensions["C"].width = 40
@@ -210,6 +282,29 @@ class ForJobCreateTrackerTool(BaseTool):
             ws5.freeze_panes = "A2"
             for i in range(1, len(fh) + 1):
                 ws5.column_dimensions[get_column_letter(i)].width = 16
+
+            # Company & Salary Research
+            ws6 = wb.create_sheet("Company & Salary Research")
+            ch = [
+                "Company", "Website", "Industry", "Company Profile",
+                "Advertised Salary", "Estimated Market Salary", "Benefits",
+                "Visa Sponsorship", "Relocation Support", "Company Reviews",
+                "Research Links",
+            ]
+            ws6.append(ch)
+            style_header(ws6, 1, len(ch))
+            dv_visa = DataValidation(type="list", formula1='"Yes,No,Unknown"', allow_blank=True)
+            ws6.add_data_validation(dv_visa)
+            dv_visa.add("H2:H500")  # Visa Sponsorship
+            dv_reloc = DataValidation(type="list", formula1='"Yes,No,Unknown"', allow_blank=True)
+            ws6.add_data_validation(dv_reloc)
+            dv_reloc.add("I2:I500")  # Relocation Support
+            ws6.freeze_panes = "A2"
+            ws6.auto_filter.ref = f"A1:{get_column_letter(len(ch))}1"
+            for i in range(1, len(ch) + 1):
+                ws6.column_dimensions[get_column_letter(i)].width = 18
+            ws6.column_dimensions["D"].width = 40
+            ws6.column_dimensions["K"].width = 30
 
             wb.save(out)
             return {

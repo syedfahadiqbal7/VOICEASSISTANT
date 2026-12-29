@@ -13,6 +13,9 @@ from tools.file_writer import FileWriterTool
 from tools.powershell_executor import PowerShellExecutorTool
 from tools.pip_installer import PipInstallerTool
 from tools.inbox_reader import InboxReaderTool
+from tools.career_profile_tools import CareerProfileShowTool, CareerProfileSetTool
+from tools.cv_audit import CvAuditTool
+from tools.github_analyzer import GitHubAnalyzeTool
 from config import PLUGINS_DIR
 from agent.plugin_marketplace import verify_flat_plugin, SAFE_NO_PERMISSION_PLUGIN_FILES
 from agent.plugin_capability_broker import PluginCapabilityBroker
@@ -315,6 +318,11 @@ class ToolRegistry:
         self.register(PipInstallerTool())
         # Host-side, read-only mailbox lister (tokens never leave the host).
         self.register(InboxReaderTool())
+        # Career workspace (Phase 1): Master Profile, CV audit, GitHub analysis.
+        self.register(CareerProfileShowTool())
+        self.register(CareerProfileSetTool())
+        self.register(CvAuditTool())
+        self.register(GitHubAnalyzeTool())
 
     def set_policy(self, policy) -> None:
         """Attach the host-owned policy engine to every plugin proxy."""
