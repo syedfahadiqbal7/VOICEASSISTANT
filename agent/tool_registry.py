@@ -22,6 +22,9 @@ from tools.job_tools import (
     JobDiscoverTool, JobSourcesStatusTool,
 )
 from tools.job_tracker_sync import JobTrackerSyncTool
+from tools.interview_tools import InterviewPrepTool
+from tools.recruiter_tools import RecruiterTriageTool
+from tools.email_tools import EmailSendTool
 from config import PLUGINS_DIR
 from agent.plugin_marketplace import verify_flat_plugin, SAFE_NO_PERMISSION_PLUGIN_FILES
 from agent.plugin_capability_broker import PluginCapabilityBroker
@@ -338,6 +341,11 @@ class ToolRegistry:
         self.register(JobDiscoverTool())
         self.register(JobSourcesStatusTool())
         self.register(JobTrackerSyncTool())
+        # Career Phase 3: interview prep + recruiter-mail triage (read-only) and
+        # the approval-gated email send.
+        self.register(InterviewPrepTool())
+        self.register(RecruiterTriageTool())
+        self.register(EmailSendTool())
 
     def set_policy(self, policy) -> None:
         """Attach the host-owned policy engine to every plugin proxy."""

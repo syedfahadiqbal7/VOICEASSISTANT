@@ -33,6 +33,7 @@ _PROVIDER_SCOPES = {
         "email",
         "profile",
         "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.send",
         "https://www.googleapis.com/auth/calendar.readonly",
     },
     "microsoft": {
@@ -42,6 +43,7 @@ _PROVIDER_SCOPES = {
         "offline_access",
         "User.Read",
         "Mail.Read",
+        "Mail.Send",
         "Calendars.Read",
     },
 }
@@ -49,6 +51,12 @@ _CAPABILITY_SCOPES = {
     "email": {
         "google": "https://www.googleapis.com/auth/gmail.readonly",
         "microsoft": "Mail.Read",
+    },
+    # Opt-in WRITE capability: present only when the user re-consents with send
+    # permission. Used by the approval-gated email_send tool.
+    "email_send": {
+        "google": "https://www.googleapis.com/auth/gmail.send",
+        "microsoft": "Mail.Send",
     },
     "calendar": {
         "google": "https://www.googleapis.com/auth/calendar.readonly",

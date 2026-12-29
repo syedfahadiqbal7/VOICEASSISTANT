@@ -160,6 +160,6 @@ Keys are never written to disk or committed. Adzuna has no UAE endpoint — set
   + blockers (no source / missing career fields), and the scheduled handler
   (reports, speaks, and never writes the Excel tracker) + prompt routing.
 
-## Next (not yet built)
-- Interview prep and recruitment-email automation (always explicit approval;
-  never auto-apply).
+## Next
+- Interview prep + recruiter-email triage/draft/send and the recurring recruiter
+  scan are built in **Phase 3** — see `docs/CAREER_PHASE3.md`.

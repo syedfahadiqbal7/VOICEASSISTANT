@@ -934,6 +934,18 @@ class ConversationManager:
                 "Append-only — your manually edited rows are left untouched; "
                 "the Dashboard formulas and charts are preserved."
             )
+        elif func_name == "email_send":
+            to = str(args.get("to") or "(missing recipient)").strip()
+            subject = str(args.get("subject") or "(no subject)").strip()
+            body = str(args.get("body") or "")
+            preview = " ".join(body.split())[:200]
+            return (
+                "Action: SEND an email on your behalf\n"
+                f"To: {to}\n"
+                f"Subject: {subject}\n"
+                f"Preview: {preview}{'…' if len(body) > 200 else ''}\n"
+                "This sends a real email from your connected mailbox. Review the recipient and text."
+            )
         return f"Unknown action: {func_name}"
 
 
@@ -1504,6 +1516,66 @@ class ConversationManager:
                 pass
             return False
 
+    def _run_recruiter_scan(self) -> bool:
+        """Read-only: triage recent recruiter/interview mail and report with drafts.
+
+        It NEVER sends. Sending a reply is a separate, explicitly-approved
+        email_send call the user makes after reviewing a draft.
+        """
+        try:
+            store = getattr(self, "integration_store", None)
+            if store is None:
+                raise RuntimeError("Integration registry is unavailable")
+            from agent.email_reader import (
+                connected_email_provider, ensure_access_token, fetch_message_bodies,
+            )
+            from agent import recruiter_mail
+
+            provider = connected_email_provider(store)
+            if provider is None:
+                self.on_status("Recruiter scan: no email account is connected.", "#7F8C8D")
+                return True
+            token = ensure_access_token(store, provider)
+            emails = fetch_message_bodies(provider, token, query="",
+                                          max_messages=12, newer_than_days=7)
+            try:
+                from agent.career_profile import CareerProfileStore
+                profile = CareerProfileStore().get_profile()
+            except Exception:
+                profile = {}
+
+            items = recruiter_mail.triage(emails, profile)
+            if not items:
+                self.on_transcript("[Recruiter Scan]\nNo recruiter or interview emails in the last 7 days.")
+                self.on_status("Recruiter scan: nothing new.", "#1ABC9C")
+                return True
+
+            lines = [
+                f"[Recruiter Scan] {len(items)} email(s) worth your attention:",
+                "[Untrusted email content \u2014 review before replying. Nothing was sent.]",
+            ]
+            for i, it in enumerate(items[:6], 1):
+                who = it.get("recruiter_name") or it.get("recruiter_email") or "unknown"
+                lines.append(f"{i}. [{it['category']}] {it.get('subject') or '(no subject)'} \u2014 {who}")
+                lines.append(f"   {it.get('action')}")
+                if it.get("draft"):
+                    lines.append(f"   Draft reply ready for {it['draft']['to']} "
+                                 f"(say 'triage recruiter emails' to see it, then approve email_send).")
+            self.on_transcript("\n".join(lines))
+            self.on_status(f"Recruiter scan: {len(items)} to review.", "#1ABC9C")
+            try:
+                self.on_speak(f"Recruiter scan found {len(items)} email{'s' if len(items) != 1 else ''} to review.")
+            except Exception:
+                pass
+            return True
+        except Exception as error:
+            self._log(f"[Automations] Recruiter scan failed: {type(error).__name__}")
+            try:
+                self.on_status("Recruiter scan could not run; it will be retried.", "#C0392B")
+            except Exception:
+                pass
+            return False
+
     def connect_email(self, provider: str) -> Dict[str, Any]:
         """Run the read-only email OAuth consent flow and persist the connection."""
         store = getattr(self, "integration_store", None)
@@ -1665,6 +1737,8 @@ class ConversationManager:
             return self._run_email_briefing()
         if prompt == "__automation__:job_search_mon_thu":
             return self._run_job_discovery_automation()
+        if prompt == "__automation__:recruiter_mail_scan":
+            return self._run_recruiter_scan()
         if prompt.startswith("__automation__:"):
             auto = SIMPLE_AUTOMATIONS_BY_ID.get(prompt.split(":", 1)[1])
             if auto is not None:

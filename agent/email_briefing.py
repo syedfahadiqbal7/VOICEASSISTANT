@@ -41,7 +41,22 @@ EMAIL_BRIEFING = EmailAutomation(
     required_capability="email",
 )
 
-EMAIL_AUTOMATIONS: Tuple[EmailAutomation, ...] = (EMAIL_BRIEFING,)
+# Career: recurring recruiter / interview email scan (read-only). Runs the
+# deterministic triage in agent.recruiter_mail and reports actionable mail with
+# draft replies. It never sends — sending a reply is a separate, gated email_send.
+RECRUITER_SCAN = EmailAutomation(
+    id="recruiter_mail_scan",
+    setting_key="recruiter_scan_enabled",
+    time_key="recruiter_scan_time",
+    default_time="08:30",
+    weekdays=(0, 2, 4),  # Monday, Wednesday, Friday
+    label="Recruiter email scan",
+    transcript_prefix="[Recruiter Scan]",
+    speak_text="Your recruiter email scan is ready in the transcript.",
+    required_capability="email",
+)
+
+EMAIL_AUTOMATIONS: Tuple[EmailAutomation, ...] = (EMAIL_BRIEFING, RECRUITER_SCAN)
 EMAIL_AUTOMATIONS_BY_ID: Mapping[str, EmailAutomation] = {a.id: a for a in EMAIL_AUTOMATIONS}
 EMAIL_AUTOMATION_IDS = frozenset(EMAIL_AUTOMATIONS_BY_ID)
 

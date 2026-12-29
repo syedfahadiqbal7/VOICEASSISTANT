@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any, Callable, Dict, Optional
 from urllib.parse import parse_qs, urlparse
 
-from agent.email_integration_config import load_client_config, provider_spec
+from agent.email_integration_config import load_client_config, provider_spec, requested_scopes
 from agent.email_oauth import EmailOAuthClient, EmailOAuthError, generate_pkce, generate_state
 from agent.email_reader import fetch_account_email
 from agent.integration_registry import IntegrationConnectionStore
@@ -64,6 +64,7 @@ def connect_email(
             "(env vars or history/email_integration.json) first."
         )
     spec = provider_spec(provider)
+    scopes = requested_scopes(provider)
 
     server = HTTPServer(("127.0.0.1", 0), _CodeHandler)
     server.received = threading.Event()
@@ -77,7 +78,7 @@ def connect_email(
         client_id=cfg["client_id"],
         client_secret=cfg["client_secret"],
         redirect_uri=redirect_uri,
-        scopes=tuple(spec["scopes"]),
+        scopes=tuple(scopes),
         authorize_url=spec["authorize_url"],
         token_url=spec["token_url"],
         extra_auth_params=spec.get("extra_auth_params"),
@@ -126,7 +127,7 @@ def connect_email(
     return store.save_connection(
         provider=provider,
         account_email=account_email,
-        scopes=list(spec["scopes"]),
+        scopes=list(scopes),
         access_token=access_token,
         refresh_token=refresh_token,
         expires_at=expires_at,

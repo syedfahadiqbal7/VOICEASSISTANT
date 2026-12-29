@@ -39,6 +39,9 @@ PROVIDERS: Dict[str, Dict[str, Any]] = {
             "profile",
             "https://www.googleapis.com/auth/gmail.readonly",
         ],
+        # Opt-in WRITE scope (see requested_scopes): off unless the user enables
+        # email send, because sending mail is a real outbound capability.
+        "send_scope": "https://www.googleapis.com/auth/gmail.send",
         # access_type=offline + prompt=consent are required to receive a refresh token.
         "extra_auth_params": {"access_type": "offline", "prompt": "consent"},
         "env": ("VOICEASSISTANT_GOOGLE_OAUTH_CLIENT_ID", "VOICEASSISTANT_GOOGLE_OAUTH_CLIENT_SECRET"),
@@ -57,6 +60,7 @@ PROVIDERS: Dict[str, Dict[str, Any]] = {
             "User.Read",
             "Mail.Read",
         ],
+        "send_scope": "Mail.Send",
         "extra_auth_params": {},
         "env": ("VOICEASSISTANT_MS_OAUTH_CLIENT_ID", "VOICEASSISTANT_MS_OAUTH_CLIENT_SECRET"),
     },
@@ -112,3 +116,21 @@ def provider_spec(provider: str) -> Dict[str, Any]:
     if spec is None:
         raise ValueError("Provider must be one of: " + ", ".join(PROVIDERS))
     return spec
+
+
+def send_enabled() -> bool:
+    """True when the user has opted in to email send (off by default).
+
+    Sending mail is a real outbound capability the project keeps disabled unless
+    explicitly turned on with VOICEASSISTANT_EMAIL_ENABLE_SEND=1 (or true/yes).
+    """
+    return (os.getenv("VOICEASSISTANT_EMAIL_ENABLE_SEND") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def requested_scopes(provider: str) -> list[str]:
+    """Scopes to request at connect time: read-only, plus send when opted in."""
+    spec = provider_spec(provider)
+    scopes = list(spec["scopes"])
+    if send_enabled() and spec.get("send_scope") and spec["send_scope"] not in scopes:
+        scopes.append(spec["send_scope"])
+    return scopes
