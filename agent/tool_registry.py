@@ -19,6 +19,7 @@ from tools.cv_generator import CvGenerateTool
 from tools.github_analyzer import GitHubAnalyzeTool
 from tools.job_tools import (
     JobScoreTool, JobSaveTool, JobListTool, JobSetStatusTool,
+    JobDiscoverTool, JobSourcesStatusTool,
 )
 from config import PLUGINS_DIR
 from agent.plugin_marketplace import verify_flat_plugin, SAFE_NO_PERMISSION_PLUGIN_FILES
@@ -333,6 +334,8 @@ class ToolRegistry:
         self.register(JobSaveTool())
         self.register(JobListTool())
         self.register(JobSetStatusTool())
+        self.register(JobDiscoverTool())
+        self.register(JobSourcesStatusTool())
 
     def set_policy(self, policy) -> None:
         """Attach the host-owned policy engine to every plugin proxy."""

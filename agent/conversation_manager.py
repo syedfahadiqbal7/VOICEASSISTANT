@@ -868,6 +868,16 @@ class ConversationManager:
                 f"Job id: {str(args.get('id') or '')}\n"
                 f"New status: {str(args.get('status') or '')}"
             )
+        elif func_name == "job_discover":
+            q = str(args.get("query") or "(your target roles)").strip()
+            loc = str(args.get("location") or "(your preferred location)").strip()
+            src = str(args.get("sources") or "all enabled").strip()
+            return (
+                "Action: Search job sources and save matches to your local tracker\n"
+                f"Query: {q}  |  Location: {loc}  |  Sources: {src}\n"
+                "Uses official Adzuna/Jooble APIs and your read-only email alerts. "
+                "Only generic search terms are sent (no name/email). No applications are submitted."
+            )
         return f"Unknown action: {func_name}"
 
 

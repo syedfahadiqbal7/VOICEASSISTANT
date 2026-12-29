@@ -305,3 +305,154 @@ class JobSetStatusTool(_JobToolBase):
             return {"content": f"Could not update the job: {exc}", "is_error": True}
         head = " @ ".join(x for x in (saved["title"], saved["company"]) if x) or saved["id"]
         return {"content": f"Updated '{head}' → status '{saved['status']}'.", "is_error": False}
+
+
+class JobSourcesStatusTool(_JobToolBase):
+    @property
+    def name(self) -> str:
+        return "job_sources_status"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Show which job-discovery sources (Adzuna, Jooble, email alerts) are "
+            "enabled and configured, and how to set up any that are missing. "
+            "Read-only; reveals no secrets. Use when the user asks why discovery "
+            "found nothing, or how to connect Adzuna / Jooble / email alerts."
+        )
+
+    @property
+    def parameters(self) -> Dict[str, Any]:
+        return {"type": "object", "properties": {}, "required": []}
+
+    def execute(self, **_ignored) -> Dict[str, Any]:
+        try:
+            from agent import job_sources
+            statuses = job_sources.source_status()
+        except Exception as exc:
+            return {"content": f"Could not read job sources config: {exc}", "is_error": True}
+        lines = ["Job discovery sources:", ""]
+        for s in statuses:
+            if s["configured"] is True:
+                state = "configured"
+            elif s["configured"] is False:
+                state = "NOT configured"
+            else:
+                state = "needs a connected mailbox"
+            flag = "on" if s["enabled"] else "off"
+            lines.append(f"- {s['source']}: {state} (enabled: {flag})")
+            lines.append(f"    {s['note']}")
+        lines += [
+            "",
+            "API keys are read from environment variables only (never stored in a file).",
+            "No job board is scraped; discovery uses official APIs and your own email alerts.",
+        ]
+        return {"content": "\n".join(lines), "is_error": False}
+
+
+class JobDiscoverTool(_JobToolBase):
+    @property
+    def name(self) -> str:
+        return "job_discover"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Discover fresh jobs from the configured sources (Adzuna + Jooble "
+            "official APIs, and your connected email job-alerts), score each "
+            "against your Master Career Profile, de-duplicate, and save them to "
+            "the local tracker. Returns the best matches and a per-source report. "
+            "Only sends generic search terms (role + location) — never your name "
+            "or email. Contacts no job board beyond those official APIs and never "
+            "applies to anything. Use when the user asks to find / search for jobs."
+        )
+
+    @property
+    def parameters(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Role keywords. Defaults to your profile's target roles."},
+                "location": {"type": "string", "description": "Where to search. Defaults to your preferred location."},
+                "sources": {"type": "string", "description": "Comma list: adzuna,jooble,email. Default all enabled."},
+                "limit": {"type": "number", "description": "Max results per source (default 20)."},
+            },
+            "required": [],
+        }
+
+    def execute(self, query: str = "", location: str = "", sources: str = "",
+                limit: Any = 20, **_ignored) -> Dict[str, Any]:
+        try:
+            from agent import job_sources
+            from agent.job_matcher import score_job
+            store = self._profile()
+            profile = store.get_profile()
+        except Exception as exc:
+            return {"content": f"Could not start discovery: {exc}", "is_error": True}
+
+        cfg = job_sources.load_config()
+        queries = [query.strip()] if query and query.strip() else list(store.target_roles())
+        if not queries:
+            queries = [q for q in (cfg.get("default_queries") or []) if q]
+        if not queries:
+            return {
+                "content": "No search query and no target roles saved. Tell me what role "
+                           "to search for, or add a headline/current title via career_profile_set.",
+                "is_error": True,
+            }
+        if not (location and location.strip()):
+            prefs = (profile.get("preferences") or {})
+            locs = prefs.get("preferred_locations") or prefs.get("preferred_countries") or []
+            location = (locs[0] if locs else cfg.get("default_location", "")) or ""
+
+        source_list = [s.strip().lower() for s in sources.split(",") if s.strip()] or None
+        try:
+            result = job_sources.discover(
+                queries, location, sources=source_list,
+                limit_per_source=int(_num(limit) or 20), config=cfg,
+            )
+        except Exception as exc:
+            return {"content": f"Discovery failed: {exc}", "is_error": True}
+
+        raw_jobs = result.get("jobs") or []
+        scored: List[Dict[str, Any]] = []
+        for job in raw_jobs:
+            try:
+                s = score_job(profile, job)
+                job.update({
+                    "score": s["score"], "matched_skills": s["matched_skills"],
+                    "missing_skills": s["missing_skills"], "fit_reasons": s["fit_reasons"],
+                })
+            except Exception:
+                pass
+            scored.append(job)
+
+        try:
+            counts = self._jobs().bulk_add(scored) if scored else {"added": 0, "updated": 0}
+        except Exception as exc:
+            return {"content": f"Found {len(scored)} jobs but could not save them: {exc}",
+                    "is_error": True}
+
+        lines = [
+            f"Discovery complete for: {', '.join(queries)}"
+            + (f"  (location: {location})" if location else ""),
+            f"Saved: {counts['added']} new, {counts['updated']} updated.",
+            "",
+            "Per source:",
+        ]
+        for name, rep in (result.get("sources") or {}).items():
+            extra = f" — {rep['error']}" if rep.get("error") else ""
+            lines.append(f"  • {name}: {rep.get('status')} ({rep.get('count', 0)}){extra}")
+
+        top = sorted(scored, key=lambda j: (j.get("score") or 0), reverse=True)[:8]
+        if top:
+            lines += ["", "Top matches:"]
+            for j in top:
+                head = " @ ".join(x for x in (j.get("title", ""), j.get("company", "")) if x) or "(job)"
+                lines.append(f"  [{j.get('score', 0)}/100] {head}"
+                             + (f"  — {j['location']}" if j.get("location") else ""))
+        else:
+            lines += ["", "No jobs found. Use job_sources_status to check source setup."]
+        lines.append("")
+        lines.append("Use job_list to review all tracked jobs. No applications were submitted.")
+        return {"content": "\n".join(lines), "is_error": False}

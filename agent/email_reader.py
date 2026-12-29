@@ -7,6 +7,8 @@ token material is ever surfaced. Nothing here can modify or delete mail.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +20,7 @@ from agent.integration_registry import IntegrationConnectionStore
 
 _TIMEOUT = (3.05, 20.0)
 _MAX_RESPONSE_BYTES = 512 * 1024
+_MAX_BODY_CHARS = 80_000  # per-message body cap handed to the job-alert parser
 _REFRESH_BUFFER = timedelta(seconds=90)
 
 
@@ -202,3 +205,127 @@ def fetch_recent_messages(provider: str, access_token: str, *, query: str = "",
             if needle in f"{r['sender']} {r['subject']} {r['snippet']}".lower()
         ]
     return results
+
+
+def _b64url_decode(data: str) -> str:
+    """Decode a Gmail base64url body part to text, tolerant of padding issues."""
+    if not data:
+        return ""
+    try:
+        raw = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+    except (binascii.Error, ValueError):
+        return ""
+    return raw.decode("utf-8", errors="ignore")
+
+
+def _gmail_extract_body(payload: Dict[str, Any]) -> Dict[str, str]:
+    """Walk a Gmail payload tree and return the best body {content, type}.
+
+    Prefers text/html (it carries the job links), falls back to text/plain.
+    """
+    html_parts: List[str] = []
+    text_parts: List[str] = []
+
+    def walk(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        mime = (node.get("mimeType") or "").lower()
+        body = node.get("body") or {}
+        data = body.get("data") if isinstance(body, dict) else None
+        if data:
+            if mime == "text/html":
+                html_parts.append(_b64url_decode(data))
+            elif mime == "text/plain":
+                text_parts.append(_b64url_decode(data))
+        for child in (node.get("parts") or []):
+            walk(child)
+
+    walk(payload)
+    if html_parts:
+        return {"content": "".join(html_parts)[:_MAX_BODY_CHARS], "type": "html"}
+    if text_parts:
+        return {"content": "".join(text_parts)[:_MAX_BODY_CHARS], "type": "text"}
+    return {"content": "", "type": "text"}
+
+
+def fetch_message_bodies(provider: str, access_token: str, *, query: str = "",
+                         max_messages: int = 10, newer_than_days: int = 7,
+                         session: Optional[requests.Session] = None) -> List[Dict[str, str]]:
+    """Return a bounded list of {sender, subject, received, body, body_type}.
+
+    READ-ONLY: only GET requests to the same mail list/read endpoints used
+    elsewhere here. Bodies are size-capped. Used by the job-alert discovery
+    source to parse multiple postings out of one alert email. HTML is returned
+    raw (not stripped) so the caller can extract links; it is never rendered.
+    """
+    spec = provider_spec(provider)
+    max_messages = max(1, min(int(max_messages), 15))
+    query = str(query or "").strip()
+
+    if provider == "google":
+        gmail_q = f"newer_than:{int(newer_than_days)}d"
+        if query:
+            gmail_q = f"{query} {gmail_q}"
+        listing = _get_json(
+            spec["messages_url"], access_token,
+            params={"q": gmail_q, "maxResults": max_messages},
+            session=session,
+        )
+        out: List[Dict[str, str]] = []
+        for ref in (listing.get("messages") or [])[:max_messages]:
+            mid = ref.get("id") if isinstance(ref, dict) else None
+            if not mid:
+                continue
+            try:
+                msg = _get_json(
+                    f"{spec['messages_url']}/{mid}", access_token,
+                    params={"format": "full"}, session=session,
+                )
+            except EmailReaderError:
+                # Skip a message too large for the size cap rather than failing all.
+                continue
+            payload = msg.get("payload", {}) if isinstance(msg, dict) else {}
+            headers = {h.get("name", "").lower(): h.get("value", "")
+                       for h in (payload.get("headers") or []) if isinstance(h, dict)}
+            body = _gmail_extract_body(payload)
+            out.append({
+                "sender": headers.get("from", ""),
+                "subject": headers.get("subject", ""),
+                "received": headers.get("date", ""),
+                "body": body["content"],
+                "body_type": body["type"],
+            })
+        return out
+
+    # Microsoft Graph — the body comes back in the list response itself.
+    data = _get_json(
+        spec["messages_url"], access_token,
+        params={
+            "$top": max_messages,
+            "$select": "subject,sender,receivedDateTime,body",
+            "$orderby": "receivedDateTime desc",
+        },
+        session=session,
+    )
+    out = []
+    for msg in (data.get("value") or [])[:max_messages]:
+        if not isinstance(msg, dict):
+            continue
+        sender = ""
+        addr = (msg.get("sender") or {}).get("emailAddress") if isinstance(msg.get("sender"), dict) else None
+        if isinstance(addr, dict):
+            sender = addr.get("address") or addr.get("name") or ""
+        body = msg.get("body") or {}
+        content = str(body.get("content") or "")[:_MAX_BODY_CHARS] if isinstance(body, dict) else ""
+        btype = "html" if isinstance(body, dict) and (body.get("contentType") or "").lower() == "html" else "text"
+        row = {
+            "sender": sender,
+            "subject": msg.get("subject", "") or "",
+            "received": msg.get("receivedDateTime", "") or "",
+            "body": content,
+            "body_type": btype,
+        }
+        if query and query.lower() not in f"{row['sender']} {row['subject']} {row['body'][:2000]}".lower():
+            continue
+        out.append(row)
+    return out

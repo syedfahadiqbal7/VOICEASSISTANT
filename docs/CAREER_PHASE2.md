@@ -1,10 +1,9 @@
 # Career Workspace — Phase 2 (job discovery + matching)
 
-Phase 2 adds **job matching/scoring** and a **local job tracker**. This first
-increment is the **foundation**: the encrypted job store, the deterministic
-matching engine, and the host-side tools to score, save, list and update jobs.
-It needs **no API keys** and contacts **no job board** — discovery *sources*
-(Adzuna / Jooble APIs and email job-alerts) come in the next increment.
+Phase 2 adds **job matching/scoring**, a **local job tracker**, and **job
+discovery** from official APIs and your own email alerts. The foundation
+(store + matcher + tracking tools) needs no keys; the discovery sources are
+**opt-in / key-gated** and never scrape.
 
 See Phase 1 in [`CAREER_PHASE1.md`](CAREER_PHASE1.md). Key ground rules carry
 over: everything is read-only toward the outside world, nothing is scraped, and
@@ -45,29 +44,74 @@ no application is ever submitted without explicit per-application approval.
   min score.
 - `job_set_status` — **mutating** (gated): update a tracked job's status / notes.
 
-Registered in `tool_registry._register_default_tools`. `job_save` /
-`job_set_status` are marked mutating in `plan_executor` and given clear approval
-text in `conversation_manager._build_display_text`; `job_score` / `job_list` are
-read-only auto-approved in plans.
+### 4. Discovery sources — `agent/job_sources.py`
+- **Adzuna** and **Jooble** via their **official JSON APIs** (no scraping). API
+  keys are read from **environment variables only** — never from a file:
+  `VOICEASSISTANT_ADZUNA_APP_ID` + `VOICEASSISTANT_ADZUNA_APP_KEY`,
+  `VOICEASSISTANT_JOOBLE_API_KEY`. Non-secret config (enabled flags, Adzuna
+  country, default query/location) lives in the git-ignored
+  `history/job_sources.json`; any key-looking field there is ignored with a
+  warning.
+- **email** — parses job-alert emails from a connected Gmail/Outlook via the
+  read-only mail reader, extended with a bounded, strictly read-only full-body
+  fetch (`email_reader.fetch_message_bodies`). `parse_job_alert` is a pure,
+  conservative HTML/text parser: it only emits an entry when a job-looking link
+  pairs with a plausible title, strips tracking params when de-duplicating, and
+  never invents a company/location it cannot read.
+- Only generic search terms (role + location) are sent — never your name or
+  email. A source that is disabled, unconfigured, or has no mailbox is reported,
+  not treated as an error, so discovery degrades gracefully.
+
+### 5. Discovery tools (added to `tools/job_tools.py`)
+- `job_discover` — **mutating** (gated): run the enabled sources, score each hit
+  against your profile, dedup, and save to the tracker; returns the best matches
+  and a per-source report. Defaults the query to your profile's target roles and
+  the location to your preferred location.
+- `job_sources_status` — **read-only**: show which sources are configured /
+  enabled and how to set up the rest (reveals no secrets).
+
+All six tools are registered in `tool_registry._register_default_tools`.
+`job_save` / `job_set_status` / `job_discover` are marked mutating in
+`plan_executor` with clear approval text in
+`conversation_manager._build_display_text`; `job_score` / `job_list` /
+`job_sources_status` are read-only auto-approved in plans.
 
 ## How to use
 1. Score a posting: paste a JD and ask "is this a good fit?" → `job_score`.
-2. Track it: "save this job" → `job_save` (approve at the gate) → appears in
-   `job_list`, ranked by fit.
-3. Update it: "mark the architect role as applied" → `job_set_status`.
+2. Find jobs: "find me solution architect jobs in Dubai" → `job_discover`
+   (approve at the gate) → scored, deduped and saved.
+3. Check setup: "why did discovery find nothing?" → `job_sources_status`.
+4. Track by hand: "save this job" → `job_save` → appears in `job_list`.
+5. Update: "mark the architect role as applied" → `job_set_status`.
+
+## Setup (discovery sources, optional)
+Discovery works with zero setup for email alerts (needs a connected mailbox);
+Adzuna and Jooble need free API keys set as environment variables:
+```powershell
+setx VOICEASSISTANT_ADZUNA_APP_ID   "your-app-id"
+setx VOICEASSISTANT_ADZUNA_APP_KEY  "your-app-key"
+setx VOICEASSISTANT_JOOBLE_API_KEY  "your-key"
+```
+Keys are never written to disk or committed. Adzuna has no UAE endpoint — set
+`history/job_sources.json` `adzuna.country` to a supported country (e.g. `gb`,
+`us`), or rely on Jooble + email for local roles.
 
 ## Tests
 - `tests/test_job_discovery.py` — matcher (strong fit, empty profile, salary /
   location / seniority concerns, honest gap keywords, determinism, component
   renormalisation), store (dedup, status preservation, encryption at rest,
-  filters / counts, bulk add), and tools (registration, read-only scoring,
-  save→list, status update, dedup, validation).
+  filters / counts, bulk add), and foundation tools.
+- `tests/test_job_sources.py` — config defaults + secret-field stripping, env-
+  based source status, Adzuna / Jooble normalization and key gating (HTTP
+  mocked), email-alert HTML/text parsing (dedup, tracking-param stripping,
+  non-job-link rejection), the read-only Gmail body fetch, `discover`
+  orchestration (unconfigured / disabled / aggregate), and the `job_discover` /
+  `job_sources_status` tools.
 
 ## Next (not yet built)
-- **Discovery sources** (`agent/job_sources.py`): Adzuna + Jooble via their
-  official APIs — **key-gated / opt-in**, keys from environment variables only
-  (non-secret config in a git-ignored `history/job_sources.json`); plus an
-  **email job-alert** source that parses alert emails via the read-only mail
-  reader (extended for a bounded, strictly read-only full-body fetch). A
-  `job_discover` tool will pull from the enabled sources, score, dedup and store.
-- Then: application tracking automation, Excel tracker auto-sync, interview prep.
+- Application tracking automation and Excel tracker auto-sync (write discovered
+  jobs into the ForJob workbook).
+- Recurring discovery automation (the catalog's `job_search_mon_thu` entry),
+  wired to `job_discover` once the user opts in.
+- Interview prep and recruitment-email automation (always explicit approval;
+  never auto-apply).
