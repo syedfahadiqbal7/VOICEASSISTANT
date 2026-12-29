@@ -272,3 +272,35 @@ def test_email_send_display_text_shows_recipient():
     text = manager._build_display_text("email_send",
                                        {"to": "jane@acme.com", "subject": "Re: Interview", "body": "Hi"})
     assert "jane@acme.com" in text and "Re: Interview" in text and "SEND" in text
+
+
+# ------------------------------------------------- deterministic routing -----
+# Small local models don't reliably call tools; these phrases must route via the
+# outcome compiler (no LLM) so interview prep / recruiter triage always run.
+
+def test_outcome_routes_recruiter_triage():
+    from agent.outcome_compiler import OutcomeCompiler
+    c = OutcomeCompiler()
+    for phrase in ("triage my recruiter emails", "check my recruiter emails",
+                   "scan recruiter mail"):
+        plan = c.compile(phrase)
+        assert plan and plan["steps"][0]["tool"] == "recruiter_triage"
+
+
+def test_outcome_routes_interview_prep_with_role_and_company():
+    from agent.outcome_compiler import OutcomeCompiler
+    c = OutcomeCompiler()
+    plan = c.compile("prep me for a Solution Architect interview at Emirates NBD")
+    step = plan["steps"][0]
+    assert step["tool"] == "interview_prep"
+    assert step["arguments"]["title"] == "Solution Architect"
+    assert step["arguments"]["company"] == "Emirates NBD"
+    # Bare phrasing still routes (uses the profile).
+    assert c.compile("interview prep karao")["steps"][0]["tool"] == "interview_prep"
+
+
+def test_outcome_does_not_hijack_automation_enable():
+    from agent.outcome_compiler import OutcomeCompiler
+    c = OutcomeCompiler()
+    # Enabling the recurring scan is an Automations-catalog action, not run-now.
+    assert c.compile("enable recruiter email scan automation") is None

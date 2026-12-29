@@ -94,6 +94,55 @@ class OutcomeCompiler:
         except Exception:
             pass
 
+        # 0a) Career: interview preparation (read-only). Deterministic routing so
+        # it runs even when a small local model won't reliably call the tool.
+        if "interview prep" in low or (
+            "interview" in low
+            and any(w in low for w in ("prep", "prepare", "preparation", "get ready", "ready for"))
+        ):
+            args: Dict[str, Any] = {}
+            mjob = re.search(r"\bjob\s*(?:id\s*)?[:#]?\s*([A-Za-z0-9_-]{6,})\b", g, re.I)
+            if mjob:
+                args["job_id"] = mjob.group(1)
+            else:
+                mrole = re.search(
+                    r"(?:for|as)\s+(?:a|an|the)?\s*([A-Za-z][A-Za-z0-9 /&.+#-]{2,60}?)\s+"
+                    r"(?:interview|role|position|job)", g, re.I,
+                )
+                if not mrole:
+                    mrole = re.search(
+                        r"interview\s+for\s+(?:a|an|the)?\s*([A-Za-z][A-Za-z0-9 /&.+#-]{2,60})",
+                        g, re.I,
+                    )
+                if mrole:
+                    args["title"] = mrole.group(1).strip()
+                mcomp = re.search(r"\bat\s+([A-Za-z][A-Za-z0-9 &.'-]{1,60})", g)
+                if mcomp:
+                    args["company"] = mcomp.group(1).strip()
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{
+                    "id": 1, "title": "Prepare interview questions and talking points",
+                    "tool": "interview_prep", "arguments": args, "risk": "low",
+                }],
+            }
+
+        # 0b) Career: recruiter / interview email triage (read-only, run-now).
+        # Not the scheduling phrasing — enabling the recurring scan is done in the
+        # Automations catalog, so exclude those verbs here.
+        if "recruiter" in low and any(
+            w in low for w in ("triage", "email", "emails", "mail", "inbox", "check", "scan", "review", "read")
+        ) and not any(
+            w in low for w in ("schedule", "automation", "every ", "enable", "disable", "turn on", "turn off")
+        ):
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{
+                    "id": 1, "title": "Triage recent recruiter and interview emails",
+                    "tool": "recruiter_triage", "arguments": {}, "risk": "low",
+                }],
+            }
+
         # 1) Create note / memo on desktop
         m = re.search(
             r"(?:create|make|write)\s+(?:a\s+)?(?:note|memo|reminder)\s+"
