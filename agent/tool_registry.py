@@ -17,6 +17,9 @@ from tools.career_profile_tools import CareerProfileShowTool, CareerProfileSetTo
 from tools.cv_audit import CvAuditTool
 from tools.cv_generator import CvGenerateTool
 from tools.github_analyzer import GitHubAnalyzeTool
+from tools.job_tools import (
+    JobScoreTool, JobSaveTool, JobListTool, JobSetStatusTool,
+)
 from config import PLUGINS_DIR
 from agent.plugin_marketplace import verify_flat_plugin, SAFE_NO_PERMISSION_PLUGIN_FILES
 from agent.plugin_capability_broker import PluginCapabilityBroker
@@ -325,6 +328,11 @@ class ToolRegistry:
         self.register(CvAuditTool())
         self.register(CvGenerateTool())
         self.register(GitHubAnalyzeTool())
+        # Career Phase 2: job matching + local tracking (no job-board contact).
+        self.register(JobScoreTool())
+        self.register(JobSaveTool())
+        self.register(JobListTool())
+        self.register(JobSetStatusTool())
 
     def set_policy(self, policy) -> None:
         """Attach the host-owned policy engine to every plugin proxy."""

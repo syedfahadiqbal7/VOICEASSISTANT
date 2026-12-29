@@ -161,6 +161,8 @@ class PlanExecutor:
             "write_docx",
             "write_pdf",
             "cv_generate",
+            "job_save",
+            "job_set_status",
             "execute_powershell_admin",
             "install_python_dependencies",
             "screen_controller",
@@ -374,6 +376,8 @@ class PlanExecutor:
         "forjob_apply_checklist",
         "forjob_draft_tracker_row",
         "forjob_score_jd",
+        "job_score",
+        "job_list",
     }
 
     def _can_auto_approve_read_tool(self, tool_name: str, risk: str) -> bool:

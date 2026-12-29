@@ -852,6 +852,22 @@ class ConversationManager:
                 f"Output folder: {dest}\n"
                 "Content is taken only from your Master Career Profile — nothing invented."
             )
+        elif func_name == "job_save":
+            head = " @ ".join(
+                x for x in (str(args.get("title") or ""), str(args.get("company") or "")) if x
+            ) or "(job)"
+            return (
+                "Action: Save a job to your local tracker (encrypted, on this machine)\n"
+                f"Job: {head}\n"
+                f"Source: {str(args.get('source') or 'manual')}\n"
+                "No job board is contacted and nothing is applied to."
+            )
+        elif func_name == "job_set_status":
+            return (
+                "Action: Update a tracked job's status\n"
+                f"Job id: {str(args.get('id') or '')}\n"
+                f"New status: {str(args.get('status') or '')}"
+            )
         return f"Unknown action: {func_name}"
 
 
