@@ -190,6 +190,17 @@ class OutcomeCompiler:
                            "tool": "application_prep", "arguments": _career_job_args(g), "risk": "low"}],
             }
 
+        # 0a4) Career: job-search analytics (read-only, run-now).
+        if any(p in low for p in ("career insight", "career analytic", "career dashboard",
+                                  "skills gap", "skill gap", "application funnel",
+                                  "job search progress", "job-search progress")) \
+           or ("career" in low and any(w in low for w in ("insight", "analytic", "progress", "stats"))):
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{"id": 1, "title": "Analyse your job search",
+                           "tool": "career_insights", "arguments": {}, "risk": "low"}],
+            }
+
         # 0a3) Career: company research + offer evaluation (read-only, run-now).
         if "company research" in low or ("research" in low and ("company" in low or "employer" in low)):
             return {

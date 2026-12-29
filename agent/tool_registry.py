@@ -27,6 +27,7 @@ from tools.recruiter_tools import RecruiterTriageTool
 from tools.email_tools import EmailSendTool
 from tools.application_tools import ApplicationPrepTool, CoverLetterTool
 from tools.career_research_tools import CompanyResearchTool, OfferEvaluateTool
+from tools.career_insights_tools import CareerInsightsTool
 from config import PLUGINS_DIR
 from agent.plugin_marketplace import verify_flat_plugin, SAFE_NO_PERMISSION_PLUGIN_FILES
 from agent.plugin_capability_broker import PluginCapabilityBroker
@@ -354,6 +355,8 @@ class ToolRegistry:
         # Career: company research + offer evaluation (both read-only).
         self.register(CompanyResearchTool())
         self.register(OfferEvaluateTool())
+        # Career Phase 6: job-search analytics (read-only).
+        self.register(CareerInsightsTool())
 
     def set_policy(self, policy) -> None:
         """Attach the host-owned policy engine to every plugin proxy."""
