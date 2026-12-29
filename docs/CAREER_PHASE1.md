@@ -67,6 +67,25 @@ private repos; the token value is never printed.
   update as the tracker fills.
 - The plugin manifest checksum was regenerated so it still passes verification.
 
+### 6. CV generator — `tools/cv_generator.py` (`cv_generate`)
+- Builds an **ATS-friendly CV** from the saved Master Career Profile in three
+  outputs: **Word (`.docx`)**, **PDF** (reportlab), and a **LinkedIn headline +
+  About** text file.
+- **Never invents data.** Every line comes from the user's own saved profile. If
+  the profile has no name, or no summary/experience/current-role/skills, the tool
+  **refuses** and lists what to add via `career_profile_set` — it does not emit a
+  placeholder CV.
+- `target_role` (`solution_architect_net` | `banking_payments`) only **reorders
+  the skills the user already has** so the most relevant appear first; it never
+  adds new skills.
+- The profile deliberately never stores email/phone. Pass `email` / `phone` as
+  call-only arguments to include them in the header; they are used for that one
+  file and are **not persisted** anywhere.
+- Mutating (writes files): it passes through the normal **security gate** before
+  writing, and output is **confined to the user's home folder** (default
+  `Desktop/ForJob/CV/`). Registered as mutating in `plan_executor` and given a
+  clear approval message in `conversation_manager._build_display_text`.
+
 ## How to use
 
 1. Populate the profile (from your real CV — the assistant extracts, you confirm):
@@ -75,6 +94,9 @@ private repos; the token value is never printed.
 3. Analyze GitHub: "analyze my GitHub <username/url>" → `github_analyze`.
 4. Build the tracker: "create the ForJob tracker" → `forjob_create_tracker`
    (writes to `Desktop/ForJob/Tracker/ForJob_Master_Job_Tracker.xlsx`).
+5. Generate a CV: "create my CV" / "build my resume and LinkedIn About" →
+   `cv_generate` (writes to `Desktop/ForJob/CV/`; approve at the security gate).
+   Add `email`/`phone` to the request to include contact details.
 
 ## Tests
 - `tests/test_career_profile.py` — store validation, encryption, secret rejection.
@@ -82,10 +104,12 @@ private repos; the token value is never printed.
   mocked), registration.
 - `tests/test_forjob_tracker_upgrade.py` — all sheets, live formulas, charts, and
   manifest-checksum integrity.
+- `tests/test_cv_generator.py` — refuses to fabricate on an empty profile, builds
+  real `.docx`/`.pdf`/LinkedIn files, never adds skills the user lacks, honours
+  format selection, validates email, and confines output to the home folder.
 
-## Next (not in Phase 1)
-- CV generation deliverables (master PDF/Word, ATS-plain, tailored, LinkedIn
-  headline/About) using the resume/docx/pdf skills, once the profile holds the
-  user's real data.
+## Next (not yet built)
 - Phase 2: job discovery (email-alert parsing first; optional Adzuna/Jooble APIs)
   + matching/scoring engine.
+- Application automation (always explicit per-application approval; never scrapes
+  LinkedIn/Indeed) and interview/email automation.

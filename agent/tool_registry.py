@@ -15,6 +15,7 @@ from tools.pip_installer import PipInstallerTool
 from tools.inbox_reader import InboxReaderTool
 from tools.career_profile_tools import CareerProfileShowTool, CareerProfileSetTool
 from tools.cv_audit import CvAuditTool
+from tools.cv_generator import CvGenerateTool
 from tools.github_analyzer import GitHubAnalyzeTool
 from config import PLUGINS_DIR
 from agent.plugin_marketplace import verify_flat_plugin, SAFE_NO_PERMISSION_PLUGIN_FILES
@@ -322,6 +323,7 @@ class ToolRegistry:
         self.register(CareerProfileShowTool())
         self.register(CareerProfileSetTool())
         self.register(CvAuditTool())
+        self.register(CvGenerateTool())
         self.register(GitHubAnalyzeTool())
 
     def set_policy(self, policy) -> None:

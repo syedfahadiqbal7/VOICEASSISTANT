@@ -843,6 +843,15 @@ class ConversationManager:
                 "Action: Read recent emails (read-only)\n"
                 + (f"Filter: {q}" if q else "Filter: (recent mail)")
             )
+        elif func_name == "cv_generate":
+            fmt = str(args.get("format") or "all").strip()
+            dest = str(args.get("path") or "Desktop/ForJob/CV/").strip()
+            return (
+                "Action: Generate CV from your saved profile (writes files)\n"
+                f"Format: {fmt}\n"
+                f"Output folder: {dest}\n"
+                "Content is taken only from your Master Career Profile — nothing invented."
+            )
         return f"Unknown action: {func_name}"
 
 
