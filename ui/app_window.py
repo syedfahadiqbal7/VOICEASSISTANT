@@ -39,6 +39,7 @@ from ui.policy_viewer import open_policy_viewer
 from ui.skill_author import open_skill_author
 from ui.profile_viewer import open_profile_viewer
 from ui.automation_catalog_viewer import open_automation_catalog_viewer
+from ui.career_viewer import open_career_viewer
 from agent.automation_catalog import get_automation
 from agent.app_restart import restart_app
 from agent.remote_identity import RemoteIdentityStore
@@ -318,6 +319,7 @@ class AgenticVoiceAssistant(ctk.CTk):
 
         nav = ctk.CTkFrame(self.sidebar, fg_color="transparent")
         nav.pack(fill="x", padx=10)
+        self.career_btn = self._nav_button(nav, "💼", "Career", self._show_career)
         self.automations_btn = self._nav_button(nav, "🧩", "Automations", self._show_automation_catalog)
         self.schedules_btn = self._nav_button(nav, "🗓", "Schedules", self._show_scheduler)
         self.skill_author_btn = self._nav_button(nav, "✎", "Skill Author", self._show_skill_author)
@@ -1769,6 +1771,46 @@ class AgenticVoiceAssistant(ctk.CTk):
         except Exception as error:
             logger.exception("Profile editor failed to open", extra={"event": "profile.editor_open_failed"})
             self.update_transcript(f"[Profile] Could not open editor: {error}")
+
+    def _fill_input(self, text: str):
+        """Put a ready command into the message box for the user to review and Send."""
+        try:
+            self.text_input.delete("1.0", "end")
+            self.text_input.insert("1.0", text)
+            self.text_input.focus_set()
+            self.update_status("Command ready in message box — edit, then press Send", "#1ABC9C")
+        except Exception as error:
+            self.update_transcript(f"[Career] Fill error: {error}")
+
+    def _show_career(self):
+        if self._closing:
+            return
+        profile_store = getattr(self.conversation, "profile", None)
+        if profile_store is None:
+            self.update_transcript("[Career] Profile storage is unavailable.")
+            return
+        # Read the Master Career Profile (separate store from the personal profile).
+        try:
+            from agent.career_profile import CareerProfileStore
+            career = CareerProfileStore().get_profile()
+        except Exception as error:
+            self.update_transcript(f"[Career] Could not read career profile: {type(error).__name__}")
+            career = {}
+        try:
+            from agent.job_store import JobStore
+            jobs_count = len(JobStore().list_jobs(limit=200))
+        except Exception:
+            jobs_count = 0
+        try:
+            open_career_viewer(
+                self, career, jobs_count=jobs_count,
+                on_fill=self._fill_input,
+                on_run=self._run_scheduler_prompt,
+                on_edit_profile=self._show_profile,
+            )
+        except Exception as error:
+            logger.exception("Career workspace failed to open", extra={"event": "career.viewer_open_failed"})
+            self.update_transcript(f"[Career] Could not open workspace: {type(error).__name__}")
 
     def _show_automation_catalog(self):
         if self._closing:
