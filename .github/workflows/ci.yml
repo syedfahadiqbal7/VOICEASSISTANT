@@ -11,7 +11,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    branches: [main, feature/webrtc-peer-connection, feature/webrtc-command-bridge, feature/security-authorized-scope-foundation, feature/security-oidc-rbac-scanner-platform]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -137,7 +137,7 @@ jobs:
   github-release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [python-windows, flutter-mobile, flutter-ios, security-worker-package]
+    needs: [python-windows, flutter-mobile, flutter-ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -152,11 +152,6 @@ jobs:
         with:
           name: voice-assistant-android-apk
           path: release-assets
-      - name: Download security worker package
-        uses: actions/download-artifact@v8
-        with:
-          name: voiceassistant-security-worker
-          path: release-assets
       - name: Publish release assets
         uses: softprops/action-gh-release@v3
         with:
@@ -167,9 +162,6 @@ jobs:
             **DEVELOPMENT PRE-RELEASE — NOT PRODUCTION SIGNED**
 
             The Android APK in this release is built with the repository's debug signing configuration. The iOS workflow validates an unsigned build only; no signed IPA is provided. Do not distribute this build as a production mobile release.
-
-            The security worker package is an on-prem source/runtime bundle. It does not include scanner images, secrets, TLS certificates or a production Keycloak database. Follow deploy/keycloak/README.md and preload digest-pinned scanner images and offline rules/DB before use.
           files: |
             release-assets/VoiceAssistant-source.zip
             release-assets/app-release.apk
-            release-assets/VoiceAssistant-Security-Worker.zip
