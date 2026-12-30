@@ -1,0 +1,4 @@
+-r requirements-security-worker.txt
+fastapi>=0.110
+httpx>=0.24
+pytest>=8.0

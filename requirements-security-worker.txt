@@ -1,0 +1,4 @@
+# Minimal runtime dependencies for the isolated on-prem scanner daemon.
+cryptography>=42.0
+PyJWT[crypto]>=2.10,<3
+requests>=2.31

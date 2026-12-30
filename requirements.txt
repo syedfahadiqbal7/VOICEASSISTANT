@@ -13,6 +13,8 @@ openai>=1.30
 requests>=2.31
 fastapi>=0.110
 uvicorn[standard]>=0.27
+websockets>=12.0,<16
+aiortc>=1.17,<2
 psutil>=5.9
 beautifulsoup4>=4.12
 
@@ -33,6 +35,7 @@ pdfminer.six>=20231228
 cryptography>=44.0
 aiortc==1.17.2
 av==18.1.1
+PyJWT[crypto]>=2.10,<3
 tzdata>=2024.1; platform_system == "Windows"
 reportlab>=4.0
 pandas>=2.1

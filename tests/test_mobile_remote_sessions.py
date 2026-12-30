@@ -47,6 +47,34 @@ def _setup(tmp_path, monkeypatch):
     return registry, private, enrolled, store, challenge
 
 
+def test_command_ticket_defaults_to_four_hours_and_enforces_eight_hour_cap(tmp_path, monkeypatch):
+    registry, private, enrolled, store, challenge = _setup(tmp_path, monkeypatch)
+    ticket = store.complete_challenge(
+        session_id=challenge["session_id"],
+        device_id=enrolled["device_id"],
+        challenge=challenge["challenge"],
+        issued_at_ms=1_700_000_000_000,
+        signature=_proof(private, challenge),
+        registry=registry,
+        now_ms=1_700_000_000_001,
+    )
+    assert ticket["expires_at_ms"] - 1_700_000_000_001 == 4 * 60 * 60 * 1000
+
+    accepted = store.create_challenge(
+        enrolled["device_id"], registry,
+        session_ttl_seconds=8 * 60 * 60,
+        now_ms=1_700_000_000_002,
+    )
+    assert accepted["session_id"]
+
+    with pytest.raises(RemoteSessionError, match="between 60 and 28800 seconds"):
+        store.create_challenge(
+            enrolled["device_id"], registry,
+            session_ttl_seconds=8 * 60 * 60 + 1,
+            now_ms=1_700_000_000_003,
+        )
+
+
 def test_remote_session_requires_registered_ed25519_identity(tmp_path, monkeypatch):
     monkeypatch.setenv("VOICEASSISTANT_DATA_KEY", "7b" * 32)
     registry = MobileDeviceRegistry(tmp_path / "devices.json")
