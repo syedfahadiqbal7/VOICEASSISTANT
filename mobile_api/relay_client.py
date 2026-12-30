@@ -67,8 +67,16 @@ def _relay_socket_url(relay_url: Any, session_id: Any) -> str:
 
 
 def _validate_payload(payload: Any, identity_store) -> tuple[dict[str, Any], str, str]:
+    try:
+        if len(canonical_json(payload)) > 16 * 1024:
+            raise RelayClientError("Relay QR payload exceeds its 16 KiB size limit")
+    except RelayClientError:
+        raise
+    except Exception as error:
+        raise RelayClientError("Relay QR payload is not canonical JSON") from error
     required = {
         "type", "version", "relay_url", "grant", "grant_signature",
+        "ice_servers", "ice_config_signature",
         "desktop_identity", "mobile_identity",
     }
     if not isinstance(payload, dict) or set(payload) != required:
@@ -134,6 +142,23 @@ def _validate_payload(payload: Any, identity_store) -> tuple[dict[str, Any], str
     signature = _decode_signature(payload["grant_signature"])
     if not identity_store.verify(desktop["public_key"], canonical_json(grant), signature):
         raise RelayClientError("Desktop relay grant signature is invalid")
+    from mobile_api.webrtc_peer import WebRtcPeerError, _validate_ice_servers
+    try:
+        ice_servers = _validate_ice_servers(payload["ice_servers"], grant["mobile_id"])
+    except WebRtcPeerError as error:
+        raise RelayClientError(str(error)) from error
+    ice_config = {
+        "protocol_version": 1,
+        "session_id": grant["session_id"],
+        "mobile_id": grant["mobile_id"],
+        "session_expires_at_ms": grant["session_expires_at_ms"],
+        "ice_servers": payload["ice_servers"],
+    }
+    ice_signature = _decode_signature(payload["ice_config_signature"])
+    if not identity_store.verify(
+        desktop["public_key"], canonical_json(ice_config), ice_signature
+    ):
+        raise RelayClientError("Desktop ICE configuration signature is invalid")
     endpoint = _relay_socket_url(payload["relay_url"], grant["session_id"])
     return grant, payload["grant_signature"], endpoint
 
@@ -214,6 +239,11 @@ def run_desktop_relay_session(
         status("authenticated_waiting_for_mobile")
 
         deadline = time.monotonic() + remaining
+        session_remaining = max(
+            0.0,
+            (grant["session_expires_at_ms"] - int(time.time() * 1000)) / 1000,
+        )
+        session_deadline = time.monotonic() + session_remaining
         peer_ready = False
         signaling_transport = None
         if (on_frame is not None or outbound_signaling is not None) and device_registry is None:
@@ -279,6 +309,6 @@ def run_desktop_relay_session(
         if stop_event.is_set():
             status("stopped")
         elif peer_ready:
-            status("grant_expired")
+            status("session_expired")
         else:
             status("peer_timeout")

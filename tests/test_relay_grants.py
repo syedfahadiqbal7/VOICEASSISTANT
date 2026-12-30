@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
+import time
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -88,6 +90,16 @@ def test_issues_signed_grant_bound_to_both_enrolled_identities():
 
     signature = base64.urlsafe_b64decode(payload["grant_signature"] + "==")
     identity.key.public_key().verify(signature, canonical_json(grant))
+    assert payload["ice_servers"] == []
+    ice_config = {
+        "protocol_version": 1,
+        "session_id": grant["session_id"],
+        "mobile_id": grant["mobile_id"],
+        "session_expires_at_ms": grant["session_expires_at_ms"],
+        "ice_servers": payload["ice_servers"],
+    }
+    ice_signature = base64.urlsafe_b64decode(payload["ice_config_signature"] + "==")
+    identity.key.public_key().verify(ice_signature, canonical_json(ice_config))
     assert payload["desktop_identity"]["fingerprint_sha256"] == hashlib.sha256(
         base64.urlsafe_b64decode(identity.public_key + "=")
     ).hexdigest()

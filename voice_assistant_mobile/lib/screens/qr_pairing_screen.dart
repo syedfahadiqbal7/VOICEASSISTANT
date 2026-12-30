@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../services/websocket_service.dart';
 import '../services/mobile_relay_client.dart';
+import '../services/mobile_webrtc_session.dart';
 
 class QrPairingScreen extends StatefulWidget {
   const QrPairingScreen({super.key});
@@ -114,12 +115,27 @@ class _QrPairingScreenState extends State<QrPairingScreen> {
       }
       final service = context.read<WebSocketService>();
       if (isRelaySession) {
-        await MobileRelayConnection.connectFromQr(raw);
+        await MobileWebRtcSession.disconnectActive();
+        final relay = await MobileRelayConnection.connectFromQr(raw);
+        final webrtc = MobileWebRtcSession(
+          relay: relay,
+          onStatus: (value) {
+            debugPrint('VoiceAssistant WebRTC: $value');
+          },
+        );
+        MobileWebRtcSession.active = webrtc;
+        try {
+          await webrtc.start();
+          service.attachWebRtcSession(webrtc);
+        } catch (_) {
+          await MobileWebRtcSession.disconnectActive();
+          rethrow;
+        }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
-                'Relay authenticated. Cross-network remote control is not enabled until WebRTC transport is completed.',
+                'Secure relay connected. Establishing encrypted remote command channel...',
               ),
               duration: Duration(seconds: 6),
             ),

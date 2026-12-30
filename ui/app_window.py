@@ -45,6 +45,8 @@ from agent.app_restart import restart_app
 from agent.remote_identity import RemoteIdentityStore
 from mobile_api.relay_grants import create_relay_qr_payload
 from mobile_api.relay_client import run_desktop_relay_session
+from mobile_api.ice_config import build_ice_server_config
+from mobile_api.webrtc_peer import DesktopWebRtcSession
 
 logger = logging.getLogger("voiceassistant.ui")
 
@@ -1093,6 +1095,11 @@ class AgenticVoiceAssistant(ctk.CTk):
                         return
                     identity_store.bootstrap(confirmed=True)
 
+                session_ttl_seconds = 4 * 60 * 60
+                ice_servers = build_ice_server_config(
+                    selected["device_id"],
+                    session_ttl_seconds=session_ttl_seconds,
+                )
                 payload = create_relay_qr_payload(
                     device_id=selected["device_id"],
                     relay_url=relay_url,
@@ -1100,6 +1107,8 @@ class AgenticVoiceAssistant(ctk.CTk):
                     identity_store=identity_store,
                     device_registry=mobile_devices,
                     ttl_seconds=120,
+                    session_ttl_seconds=session_ttl_seconds,
+                    ice_servers=ice_servers,
                 )
                 bitmap = qrcode.make(json.dumps(payload, separators=(",", ":"))).get_image()
             except Exception as error:
@@ -1145,6 +1154,16 @@ class AgenticVoiceAssistant(ctk.CTk):
                 font=ctk.CTkFont(size=11, weight="bold"),
             ).pack(padx=20, pady=6)
 
+            ctk.CTkLabel(
+                window,
+                text=(
+                    "If TURN is configured, this QR contains temporary device-bound TURN credentials. "
+                    "Do not share or forward it; scan only with the selected paired phone."
+                ),
+                wraplength=490,
+                justify="center",
+            ).pack(padx=20, pady=6)
+
             status = ctk.CTkLabel(
                 window,
                 text="Starting secure outbound relay connection...",
@@ -1159,18 +1178,45 @@ class AgenticVoiceAssistant(ctk.CTk):
                 "connecting": "Connecting securely to the WSS relay...",
                 "authenticated_waiting_for_mobile": "Desktop authenticated. Scan this QR with the paired phone within 2 minutes.",
                 "peer_authenticated": (
-                    "Both devices authenticated with the relay. The signaling path is ready; "
-                    "WebRTC remote-control transport is not enabled yet."
+                    "Both devices authenticated. Negotiating a direct WebRTC connection..."
                 ),
                 "stopped": "Relay session stopped.",
                 "grant_expired": "Relay grant expired. Create a fresh QR to reconnect.",
+                "session_expired": "The active cross-network session reached its configured expiry.",
                 "peer_timeout": "The phone did not authenticate before the relay wait timeout.",
             }
 
             def report_status(value):
+                webrtc_messages = {
+                    "webrtc:creating_offer": "Preparing a secure WebRTC connection...",
+                    "webrtc:offer_sent": "WebRTC offer sent. Waiting for the mobile answer...",
+                    "webrtc:answer_applied": "Mobile answer verified and applied. Checking network connectivity...",
+                    "webrtc:connected": "WebRTC peer connected successfully.",
+                    "webrtc:data_channel_open": "Secure WebRTC data channel is open. Authenticating the paired phone...",
+                    "webrtc:remote_auth_challenge_sent": "Verifying the paired phone's device identity...",
+                    "webrtc:remote_auth_ready": "Phone identity verified. Establishing the authenticated remote command bridge...",
+                    "webrtc:command_bridge_connecting": "Connecting to the desktop's local authenticated command API...",
+                    "webrtc:command_bridge_connected": "Secure cross-network remote command channel is ready.",
+                    "webrtc:command_bridge_failed": "Remote command bridge failed closed. Check the local mobile API and session status.",
+                    "webrtc:command_bridge_disconnected": "Remote command bridge disconnected.",
+                    "webrtc:command_bridge_closed": "Remote command bridge closed.",
+                    "webrtc:remote_auth_rejected": "Phone identity verification failed.",
+                    "webrtc:remote_auth_challenge_failed": "Could not create a remote authorization challenge.",
+                    "webrtc:remote_auth_delivery_failed": "The phone could not receive the authorization result. The temporary session was revoked.",
+                    "webrtc:ice_servers_not_configured": (
+                        "No STUN/TURN servers are configured. Direct network paths may work, "
+                        "but cross-network NAT traversal is not guaranteed."
+                    ),
+                    "webrtc:failed": "WebRTC negotiation failed.",
+                    "webrtc:ice_failed": "ICE connectivity failed. Check STUN/TURN settings and network firewall rules.",
+                    "webrtc:closed": "WebRTC connection closed.",
+                }
                 message = status_messages.get(
                     value,
-                    value if value.startswith("error:") else f"Relay status: {value}",
+                    webrtc_messages.get(
+                        value,
+                        value if value.startswith("error:") else f"Relay status: {value}",
+                    ),
                 )
 
                 def apply_status():
@@ -1183,21 +1229,49 @@ class AgenticVoiceAssistant(ctk.CTk):
                 self._post_ui(apply_status)
 
             def relay_worker():
+                peer = None
                 try:
+                    outbound_signaling = queue.Queue(maxsize=64)
+                    ice_servers = payload["ice_servers"]
+                    def report_webrtc_status(value):
+                        report_status("webrtc:" + value)
+                        if value in {
+                            "failed", "ice_failed", "close_timeout",
+                            "disconnected", "closed", "data_channel_closed",
+                        }:
+                            stop_event.set()
+
+                    peer = DesktopWebRtcSession(
+                        outbound_signaling=outbound_signaling,
+                        desktop_id=payload["grant"]["desktop_id"],
+                        mobile_device_id=selected["device_id"],
+                        session_id=payload["grant"]["session_id"],
+                        ice_servers=ice_servers,
+                        remote_session_store=remote_session_store,
+                        device_registry=mobile_devices,
+                        on_status=report_webrtc_status,
+                        enable_command_bridge=True,
+                    )
+                    peer.start()
                     run_desktop_relay_session(
                         payload,
                         identity_store=identity_store,
                         stop_event=stop_event,
                         on_status=report_status,
+                        on_frame=peer.handle_signaling,
                         device_registry=mobile_devices,
+                        outbound_signaling=outbound_signaling,
                         peer_wait_timeout=120,
                     )
                 except Exception as error:
                     logger.exception(
-                        "Desktop relay session failed",
+                        "Desktop relay/WebRTC session failed",
                         extra={"event": "mobile.relay_session_failed"},
                     )
                     report_status("error: " + str(error))
+                finally:
+                    if peer is not None:
+                        peer.close()
 
             self._relay_thread = threading.Thread(
                 target=relay_worker,
@@ -1236,9 +1310,9 @@ class AgenticVoiceAssistant(ctk.CTk):
             ctk.CTkLabel(
                 window,
                 text=(
-                    "Security boundary: this relay authenticates the two devices and forwards signaling only. "
-                    "Remote commands, audio/video and screen control remain disabled until WebRTC and the "
-                    "existing authorization channel are integrated."
+                    "Security boundary: signed signaling and enrolled-device proof establish an encrypted "
+                    "WebRTC DataChannel. Allowlisted commands use the desktop loopback /ws authorization, "
+                    "RBAC, rate-limit and approval path. Remote shell, screen sharing, audio and video remain disabled."
                 ),
                 wraplength=490,
                 justify="center",
