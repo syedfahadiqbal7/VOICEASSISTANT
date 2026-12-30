@@ -139,8 +139,13 @@ class ReadDocumentTool(BaseTool):
             )
 
 
-class ExtractTextTool(ReadDocumentTool):
-    """Alias so models that call extract_text still work."""
+class ExtractTextTool(ReadDocumentTool, BaseTool):
+    """Alias so models that call extract_text still work.
+
+    Inherits ReadDocumentTool's implementation but also lists BaseTool as a
+    direct base so static manifest/export verification recognizes it as an
+    exported tool (matching the runtime worker, which discovers both tools).
+    """
 
     @property
     def name(self) -> str:
