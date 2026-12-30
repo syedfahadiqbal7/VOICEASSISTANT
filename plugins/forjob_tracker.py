@@ -52,9 +52,24 @@ class ForJobCreateTrackerTool(BaseTool):
             }
 
         try:
-            home = Path(os.path.expanduser("~"))
+            # Defense-in-depth: confine output to the user's home folder, mirroring
+            # the host-side job_tracker_sync tool. In the real app the host security
+            # gate + policy write-root also govern this plugin's writes; this check
+            # fails closed even if execute() is ever reached without that gate.
+            home = Path(os.path.expanduser("~")).resolve()
             default = home / "Desktop" / "ForJob" / "Tracker" / "ForJob_Master_Job_Tracker.xlsx"
-            out = Path(path) if path else default
+            if path and path.strip():
+                cand = Path(path.strip().strip('"').strip("'")).expanduser()
+                out = (cand if cand.is_absolute() else home / cand).resolve()
+                try:
+                    out.relative_to(home)
+                except ValueError:
+                    return {
+                        "content": f"Tracker path must be inside your home folder ({home}).",
+                        "is_error": True,
+                    }
+            else:
+                out = default
             out.parent.mkdir(parents=True, exist_ok=True)
 
             wb = Workbook()

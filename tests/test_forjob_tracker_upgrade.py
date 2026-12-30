@@ -43,3 +43,29 @@ def test_tracker_manifest_checksum_matches_source():
     manifest = json.loads((ROOT / "plugins" / "forjob_tracker.manifest.json").read_text())
     digest = hashlib.sha256(src.read_bytes()).hexdigest()
     assert digest == manifest["checksum_sha256"]
+
+
+def test_tracker_create_rejects_out_of_home_path():
+    """D-1 hardening: the plugin confines its output to the user's home folder
+    (defense-in-depth, mirroring job_tracker_sync) and fails closed on a path
+    outside it, writing nothing."""
+    import os
+    from plugins.forjob_tracker import ForJobCreateTrackerTool
+
+    home = Path(os.path.expanduser("~")).resolve()
+    outside = Path(home.anchor) / "forjob_tracker_should_be_blocked_D1.xlsx"
+    res = ForJobCreateTrackerTool().execute(path=str(outside))
+    assert res["is_error"] is True
+    assert "home folder" in res["content"]
+    assert not outside.exists()
+
+
+def test_tracker_create_allows_in_home_path(tmp_path):
+    """A path inside the home folder is still accepted (pytest tmp_path lives
+    under the user's AppData\\Local\\Temp, i.e. inside home)."""
+    from plugins.forjob_tracker import ForJobCreateTrackerTool
+
+    out = tmp_path / "ForJob_in_home.xlsx"
+    res = ForJobCreateTrackerTool().execute(path=str(out))
+    assert res["is_error"] is False, res["content"]
+    assert out.is_file()
