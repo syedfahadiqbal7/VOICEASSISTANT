@@ -216,6 +216,17 @@ class OutcomeCompiler:
                            "tool": "offer_evaluate", "arguments": _offer_args(g), "risk": "low"}],
             }
 
+        # 0a5) Career: link recruiter emails to tracked jobs (read-only, run-now).
+        # Checked before triage so "link my recruiter emails to my jobs" routes here.
+        if any(w in low for w in ("link", "match", "connect", "reconcile")) \
+           and any(w in low for w in ("email", "emails", "recruiter", "mail", "inbox")) \
+           and any(w in low for w in ("job", "jobs", "tracker", "application", "applications")):
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{"id": 1, "title": "Link recruiter emails to your tracked jobs",
+                           "tool": "email_job_link", "arguments": {}, "risk": "low"}],
+            }
+
         # 0b) Career: recruiter / interview email triage (read-only, run-now).
         # Not the scheduling phrasing — enabling the recurring scan is done in the
         # Automations catalog, so exclude those verbs here.

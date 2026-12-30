@@ -389,6 +389,7 @@ class PlanExecutor:
         "company_research",
         "offer_evaluate",
         "career_insights",
+        "email_job_link",
     }
 
     def _can_auto_approve_read_tool(self, tool_name: str, risk: str) -> bool:

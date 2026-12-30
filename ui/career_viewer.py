@@ -31,6 +31,7 @@ _GROUPS = [
     ("Interviews & email", [
         ("\U0001F3AF", "Interview prep", "prep me for a [role] interview at [company]", False),
         ("\U0001F4E7", "Triage recruiter email", "triage my recruiter emails", True),
+        ("\U0001F517", "Link emails to tracker", "link my recruiter emails to my tracked jobs", True),
     ]),
     ("Research & offers", [
         ("\U0001F3E2", "Company research", "company research for [company]", False),
