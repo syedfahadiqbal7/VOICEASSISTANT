@@ -110,6 +110,121 @@ void main() {
       ),
       isTrue,
     );
+
+    final replayGuard = SignalingReplayGuard();
+    final verified = await service.verify(
+      envelope: envelope,
+      publicKey: _b64(publicBytes),
+      expectedSenderId: 'a' * 32,
+      expectedRecipientId: 'b' * 32,
+      expectedSessionId: 'c' * 32,
+      replayGuard: replayGuard,
+      nowMs: 1700000000000,
+    );
+    expect(verified['message_type'], 'sdp.offer');
+    expect(
+      service.verify(
+        envelope: envelope,
+        publicKey: _b64(publicBytes),
+        expectedSenderId: 'a' * 32,
+        expectedRecipientId: 'b' * 32,
+        expectedSessionId: 'c' * 32,
+        replayGuard: replayGuard,
+        nowMs: 1700000000000,
+      ),
+      throwsA(isA<SignalingEnvelopeException>()),
+    );
+
+    final tampered = Map<String, dynamic>.from(envelope);
+    tampered['payload'] = {'sdp': 'attacker-controlled'};
+    expect(
+      service.verify(
+        envelope: tampered,
+        publicKey: _b64(publicBytes),
+        expectedSenderId: 'a' * 32,
+        expectedRecipientId: 'b' * 32,
+        expectedSessionId: 'c' * 32,
+        replayGuard: SignalingReplayGuard(),
+        nowMs: 1700000000000,
+      ),
+      throwsA(isA<SignalingEnvelopeException>()),
+    );
+
+    expect(
+      service.verify(
+        envelope: envelope,
+        publicKey: _b64(publicBytes),
+        expectedSenderId: 'a' * 32,
+        expectedRecipientId: 'd' * 32,
+        expectedSessionId: 'c' * 32,
+        replayGuard: SignalingReplayGuard(),
+        nowMs: 1700000000000,
+      ),
+      throwsA(isA<SignalingEnvelopeException>()),
+    );
+  });
+
+
+  test('replay guard enforces monotonic sequences and expires idle sender state', () {
+    final guard = SignalingReplayGuard();
+    guard.accept(
+      sessionId: 'c' * 32,
+      senderId: 'a' * 32,
+      sequence: 2,
+      messageId: '1' * 32,
+      expiresAtMs: 2000,
+      nowMs: 1000,
+    );
+    expect(
+      () => guard.accept(
+        sessionId: 'c' * 32,
+        senderId: 'a' * 32,
+        sequence: 1,
+        messageId: '2' * 32,
+        expiresAtMs: 3000,
+        nowMs: 1000,
+      ),
+      throwsA(isA<SignalingEnvelopeException>()),
+    );
+    guard.accept(
+      sessionId: 'c' * 32,
+      senderId: 'a' * 32,
+      sequence: 1,
+      messageId: '3' * 32,
+      expiresAtMs: 3000,
+      nowMs: 2000,
+    );
+  });
+
+  test('shorter later TTL does not expire the sender sequence watermark early', () {
+    final guard = SignalingReplayGuard();
+    guard.accept(
+      sessionId: 'c' * 32,
+      senderId: 'a' * 32,
+      sequence: 2,
+      messageId: '1' * 32,
+      expiresAtMs: 5000,
+      nowMs: 1000,
+    );
+    guard.accept(
+      sessionId: 'c' * 32,
+      senderId: 'a' * 32,
+      sequence: 3,
+      messageId: '2' * 32,
+      expiresAtMs: 3000,
+      nowMs: 1000,
+    );
+    expect(
+      () => guard.accept(
+        sessionId: 'c' * 32,
+        senderId: 'a' * 32,
+        sequence: 1,
+        messageId: '3' * 32,
+        expiresAtMs: 6000,
+        nowMs: 3500,
+      ),
+      throwsA(isA<SignalingEnvelopeException>()),
+    );
   });
 
 }
