@@ -60,6 +60,54 @@ def _documents(*parts: str) -> str:
     return str((home / "Documents").joinpath(*parts)).replace("\\", "/")
 
 
+def _career_job_args(g: str) -> Dict[str, Any]:
+    """Extract optional {job_id} or {title, company} from a career goal phrase."""
+    args: Dict[str, Any] = {}
+    mjob = re.search(r"\bjob\s*(?:id\s*)?[:#]?\s*([A-Za-z0-9_-]{6,})\b", g, re.I)
+    if mjob:
+        args["job_id"] = mjob.group(1)
+        return args
+    mrole = re.search(
+        r"(?:for|as)\s+(?:a|an|the)?\s*([A-Za-z][A-Za-z0-9 /&.+#-]{2,60}?)\s+"
+        r"(?:role|position|job)", g, re.I,
+    )
+    if mrole:
+        args["title"] = mrole.group(1).strip()
+    mcomp = re.search(r"\bat\s+([A-Za-z][A-Za-z0-9 &.'-]{1,60})", g)
+    if mcomp:
+        args["company"] = mcomp.group(1).strip()
+    return args
+
+
+def _company_arg(g: str) -> Dict[str, Any]:
+    """Extract a company name from a research phrase."""
+    m = re.search(r"\b(?:for|on|about|company|employer)\s+([A-Z][A-Za-z0-9 &.'-]{1,60})", g)
+    if m:
+        name = re.split(r"\s+(?:before|as|for|and|,)\b", m.group(1).strip())[0].strip()
+        return {"company": name}
+    return {}
+
+
+def _offer_args(g: str) -> Dict[str, Any]:
+    """Best-effort extraction of base/currency/period from an offer phrase."""
+    args: Dict[str, Any] = {}
+    mcur = re.search(r"\b(AED|USD|EUR|GBP|PKR|SAR|INR|CAD|AUD)\b", g, re.I)
+    if mcur:
+        args["currency"] = mcur.group(1).upper()
+    mbase = re.search(r"(?:[A-Za-z]{3}\s*)?([\d][\d,]{3,})(\s*k\b)?", g, re.I)
+    if mbase:
+        val = float(mbase.group(1).replace(",", ""))
+        if mbase.group(2):
+            val *= 1000
+        args["base"] = val
+    low = g.lower()
+    if any(w in low for w in ("per month", "a month", "monthly", "/mo", " pm")):
+        args["period"] = "month"
+    elif any(w in low for w in ("per year", "a year", "per annum", "annual", "yearly", "/yr")):
+        args["period"] = "year"
+    return args
+
+
 class OutcomeCompiler:
     """
     Compile outcome-style goals into planner plans.
@@ -93,6 +141,107 @@ class OutcomeCompiler:
                         }
         except Exception:
             pass
+
+        # 0a) Career: interview preparation (read-only). Deterministic routing so
+        # it runs even when a small local model won't reliably call the tool.
+        if "interview prep" in low or (
+            "interview" in low
+            and any(w in low for w in ("prep", "prepare", "preparation", "get ready", "ready for"))
+        ):
+            args: Dict[str, Any] = {}
+            mjob = re.search(r"\bjob\s*(?:id\s*)?[:#]?\s*([A-Za-z0-9_-]{6,})\b", g, re.I)
+            if mjob:
+                args["job_id"] = mjob.group(1)
+            else:
+                mrole = re.search(
+                    r"(?:for|as)\s+(?:a|an|the)?\s*([A-Za-z][A-Za-z0-9 /&.+#-]{2,60}?)\s+"
+                    r"(?:interview|role|position|job)", g, re.I,
+                )
+                if not mrole:
+                    mrole = re.search(
+                        r"interview\s+for\s+(?:a|an|the)?\s*([A-Za-z][A-Za-z0-9 /&.+#-]{2,60})",
+                        g, re.I,
+                    )
+                if mrole:
+                    args["title"] = mrole.group(1).strip()
+                mcomp = re.search(r"\bat\s+([A-Za-z][A-Za-z0-9 &.'-]{1,60})", g)
+                if mcomp:
+                    args["company"] = mcomp.group(1).strip()
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{
+                    "id": 1, "title": "Prepare interview questions and talking points",
+                    "tool": "interview_prep", "arguments": args, "risk": "low",
+                }],
+            }
+
+        # 0a2) Career: application prep pack (read-only) + cover letter (file write).
+        if "cover letter" in low or "coverletter" in low:
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{"id": 1, "title": "Write a tailored cover letter",
+                           "tool": "cover_letter", "arguments": _career_job_args(g), "risk": "low"}],
+            }
+        if "application prep" in low or "prepare my application" in low or "prep my application" in low \
+           or ("application" in low and any(w in low for w in ("prep", "prepare", "pack"))):
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{"id": 1, "title": "Assemble application prep pack",
+                           "tool": "application_prep", "arguments": _career_job_args(g), "risk": "low"}],
+            }
+
+        # 0a4) Career: job-search analytics (read-only, run-now).
+        if any(p in low for p in ("career insight", "career analytic", "career dashboard",
+                                  "skills gap", "skill gap", "application funnel",
+                                  "job search progress", "job-search progress")) \
+           or ("career" in low and any(w in low for w in ("insight", "analytic", "progress", "stats"))):
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{"id": 1, "title": "Analyse your job search",
+                           "tool": "career_insights", "arguments": {}, "risk": "low"}],
+            }
+
+        # 0a3) Career: company research + offer evaluation (read-only, run-now).
+        if "company research" in low or ("research" in low and ("company" in low or "employer" in low)):
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{"id": 1, "title": "Compile a company research brief",
+                           "tool": "company_research", "arguments": _company_arg(g), "risk": "low"}],
+            }
+        if "offer" in low and any(w in low for w in (
+                "evaluate", "evaluation", "assess", "compare", "worth", "negotiat")):
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{"id": 1, "title": "Evaluate the offer against your expectations",
+                           "tool": "offer_evaluate", "arguments": _offer_args(g), "risk": "low"}],
+            }
+
+        # 0a5) Career: link recruiter emails to tracked jobs (read-only, run-now).
+        # Checked before triage so "link my recruiter emails to my jobs" routes here.
+        if any(w in low for w in ("link", "match", "connect", "reconcile")) \
+           and any(w in low for w in ("email", "emails", "recruiter", "mail", "inbox")) \
+           and any(w in low for w in ("job", "jobs", "tracker", "application", "applications")):
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{"id": 1, "title": "Link recruiter emails to your tracked jobs",
+                           "tool": "email_job_link", "arguments": {}, "risk": "low"}],
+            }
+
+        # 0b) Career: recruiter / interview email triage (read-only, run-now).
+        # Not the scheduling phrasing — enabling the recurring scan is done in the
+        # Automations catalog, so exclude those verbs here.
+        if "recruiter" in low and any(
+            w in low for w in ("triage", "email", "emails", "mail", "inbox", "check", "scan", "review", "read")
+        ) and not any(
+            w in low for w in ("schedule", "automation", "every ", "enable", "disable", "turn on", "turn off")
+        ):
+            return {
+                "goal": g, "needs_confirmation": False, "source": "outcome_compiler",
+                "steps": [{
+                    "id": 1, "title": "Triage recent recruiter and interview emails",
+                    "tool": "recruiter_triage", "arguments": {}, "risk": "low",
+                }],
+            }
 
         # 1) Create note / memo on desktop
         m = re.search(

@@ -12,6 +12,23 @@ from tools.base import BaseTool
 from tools.file_writer import FileWriterTool
 from tools.powershell_executor import PowerShellExecutorTool
 from tools.pip_installer import PipInstallerTool
+from tools.inbox_reader import InboxReaderTool
+from tools.career_profile_tools import CareerProfileShowTool, CareerProfileSetTool
+from tools.cv_audit import CvAuditTool
+from tools.cv_generator import CvGenerateTool
+from tools.github_analyzer import GitHubAnalyzeTool
+from tools.job_tools import (
+    JobScoreTool, JobSaveTool, JobListTool, JobSetStatusTool,
+    JobDiscoverTool, JobSourcesStatusTool,
+)
+from tools.job_tracker_sync import JobTrackerSyncTool
+from tools.interview_tools import InterviewPrepTool
+from tools.recruiter_tools import RecruiterTriageTool
+from tools.email_tools import EmailSendTool
+from tools.application_tools import ApplicationPrepTool, CoverLetterTool
+from tools.career_research_tools import CompanyResearchTool, OfferEvaluateTool
+from tools.career_insights_tools import CareerInsightsTool
+from tools.email_link_tools import EmailJobLinkTool
 from config import PLUGINS_DIR
 from agent.plugin_marketplace import verify_flat_plugin, SAFE_NO_PERMISSION_PLUGIN_FILES
 from agent.plugin_capability_broker import PluginCapabilityBroker
@@ -312,6 +329,37 @@ class ToolRegistry:
         self.register(FileWriterTool())
         self.register(PowerShellExecutorTool(dry_run=self.dry_run))
         self.register(PipInstallerTool())
+        # Host-side, read-only mailbox lister (tokens never leave the host).
+        self.register(InboxReaderTool())
+        # Career workspace (Phase 1): Master Profile, CV audit, GitHub analysis.
+        self.register(CareerProfileShowTool())
+        self.register(CareerProfileSetTool())
+        self.register(CvAuditTool())
+        self.register(CvGenerateTool())
+        self.register(GitHubAnalyzeTool())
+        # Career Phase 2: job matching + local tracking (no job-board contact).
+        self.register(JobScoreTool())
+        self.register(JobSaveTool())
+        self.register(JobListTool())
+        self.register(JobSetStatusTool())
+        self.register(JobDiscoverTool())
+        self.register(JobSourcesStatusTool())
+        self.register(JobTrackerSyncTool())
+        # Career Phase 3: interview prep + recruiter-mail triage (read-only) and
+        # the approval-gated email send.
+        self.register(InterviewPrepTool())
+        self.register(RecruiterTriageTool())
+        self.register(EmailSendTool())
+        # Career Phase 3: application prep (read-only) + cover letter (gated file write).
+        self.register(ApplicationPrepTool())
+        self.register(CoverLetterTool())
+        # Career: company research + offer evaluation (both read-only).
+        self.register(CompanyResearchTool())
+        self.register(OfferEvaluateTool())
+        # Career Phase 6: job-search analytics (read-only).
+        self.register(CareerInsightsTool())
+        # Career: link recruiter emails to tracked jobs (read-only).
+        self.register(EmailJobLinkTool())
 
     def set_policy(self, policy) -> None:
         """Attach the host-owned policy engine to every plugin proxy."""

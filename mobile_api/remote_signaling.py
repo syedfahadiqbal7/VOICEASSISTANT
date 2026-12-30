@@ -101,6 +101,94 @@ def _is_local_desktop_request(websocket: WebSocket) -> bool:
         return False
 
 
+
+class _LocalSignalingSocket:
+    """In-process WebSocket-compatible endpoint for the trusted desktop peer.
+
+    The same _relay path validates signatures, session/device binding, replay
+    protection and periodic revocation. The adapter never exposes a network port.
+    """
+
+    def __init__(self) -> None:
+        self.client = type("Client", (), {"host": "127.0.0.1"})()
+        self.headers = {}
+        self._to_desktop: asyncio.Queue[str | None] = asyncio.Queue(maxsize=256)
+        self._to_relay: asyncio.Queue[str | None] = asyncio.Queue(maxsize=256)
+        self._closed = False
+        self._accepted = asyncio.Event()
+
+    async def accept(self) -> None:
+        self._accepted.set()
+
+    async def receive_text(self) -> str:
+        value = await self._to_relay.get()
+        if value is None:
+            raise WebSocketDisconnect(code=1000)
+        return value
+
+    async def send_text(self, value: str) -> None:
+        if self._closed:
+            raise WebSocketDisconnect(code=1000)
+        try:
+            self._to_desktop.put_nowait(value)
+        except asyncio.QueueFull as error:
+            raise RuntimeError("Local desktop signaling queue is full") from error
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        if self._closed:
+            return
+        self._closed = True
+        for queue in (self._to_desktop, self._to_relay):
+            try:
+                queue.put_nowait(None)
+            except asyncio.QueueFull:
+                # Replace one queued item with a close sentinel; bounded queues
+                # prevent a disconnected peer from accumulating unbounded data.
+                try:
+                    queue.get_nowait()
+                    queue.put_nowait(None)
+                except (asyncio.QueueEmpty, asyncio.QueueFull):
+                    pass
+
+    async def desktop_receive_text(self) -> str:
+        value = await self._to_desktop.get()
+        if value is None:
+            raise WebSocketDisconnect(code=1000)
+        return value
+
+    async def desktop_send_text(self, value: str) -> None:
+        if self._closed:
+            raise WebSocketDisconnect(code=1000)
+        if not isinstance(value, str) or len(value.encode("utf-8")) > MAX_ENVELOPE_BYTES:
+            raise ValueError("Local desktop signaling envelope exceeds its limit")
+        try:
+            self._to_relay.put_nowait(value)
+        except asyncio.QueueFull as error:
+            raise RuntimeError("Local desktop signaling queue is full") from error
+
+
+class LocalDesktopSignalingPeer:
+    """Handle returned to the in-process WebRTC worker."""
+
+    def __init__(self, socket: _LocalSignalingSocket, task: asyncio.Task) -> None:
+        self._socket = socket
+        self._task = task
+
+    async def receive_text(self) -> str:
+        return await self._socket.desktop_receive_text()
+
+    async def send_text(self, value: str) -> None:
+        await self._socket.desktop_send_text(value)
+
+    async def close(self) -> None:
+        await self._socket.close()
+        if not self._task.done():
+            self._task.cancel()
+        try:
+            await self._task
+        except (asyncio.CancelledError, WebSocketDisconnect):
+            pass
+
 def create_remote_signaling_router(
     *, session_store, device_registry, identity_store, rate_limiter,
     hub: SignalingHub | None = None,
@@ -246,5 +334,38 @@ def create_remote_signaling_router(
             await _close(websocket, 1008, "Active remote session required")
             return
         await _relay(websocket, session_id=session_id, device_id=device_id, side="desktop")
+
+    async def attach_local_desktop_peer(session_id: str, device_id: str):
+        if not session_store.authorize_desktop(
+            session_id=session_id, device_id=device_id, registry=device_registry,
+        ):
+            return None
+        socket = _LocalSignalingSocket()
+        task = asyncio.create_task(
+            _relay(socket, session_id=session_id, device_id=device_id, side="desktop"),
+            name=f"voiceassistant-desktop-signaling-{session_id[:8]}",
+        )
+        try:
+            await asyncio.wait_for(socket._accepted.wait(), timeout=2)
+            # Let _relay finish hub attachment and identity preflight before
+            # returning the peer handle to the WebRTC worker.
+            await asyncio.sleep(0)
+            if socket._closed or task.done():
+                await task
+                return None
+            return LocalDesktopSignalingPeer(socket, task)
+        except Exception:
+            await socket.close()
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, WebSocketDisconnect):
+                pass
+            return None
+
+    # The desktop server imports this router and invokes the helper only from
+    # its own process after an active device-bound session has been redeemed.
+    router.attach_local_desktop_peer = attach_local_desktop_peer
 
     return router

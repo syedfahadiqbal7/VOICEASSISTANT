@@ -13,7 +13,9 @@ except Exception:
         notify_background = None
 
 import customtkinter as ctk
+import tkinter as tk
 from tkinter import messagebox
+from PIL import Image, ImageDraw
 from config import WINDOW_TITLE, WINDOW_SIZE, AVAILABLE_MODELS, DEFAULT_MODEL
 from audio.stt_engine import STTEngine
 from audio.tts_engine import TTSEngine
@@ -29,6 +31,7 @@ from mobile_api.bridge import bridge
 from mobile_api.server import (
     start_server, stop_server, pairing_coordinator, mobile_devices,
     _create_remote_session_qr, remote_session_store,
+    start_desktop_webrtc_peer, stop_desktop_webrtc_peer,
 )
 from ui.scheduler_viewer import open_scheduler_viewer
 from ui.undo_viewer import open_undo_viewer
@@ -36,10 +39,180 @@ from ui.policy_viewer import open_policy_viewer
 from ui.skill_author import open_skill_author
 from ui.profile_viewer import open_profile_viewer
 from ui.automation_catalog_viewer import open_automation_catalog_viewer
+from ui.career_viewer import open_career_viewer
+from agent.automation_catalog import get_automation
 from agent.app_restart import restart_app
 from agent.remote_identity import RemoteIdentityStore
 
 logger = logging.getLogger("voiceassistant.ui")
+
+# --- Redesigned UI palette (dark, single-theme) ---
+UI_BG = "#0B0F14"
+UI_SIDEBAR = "#0E141B"
+UI_PANEL = "#111A22"
+UI_CARD = "#15202B"
+UI_BORDER = "#1E2A36"
+UI_TEXT = "#E6EDF3"
+UI_MUTED = "#8B97A4"
+UI_ACCENT = "#10B981"
+UI_ACCENT_HOVER = "#0E9F6E"
+UI_BLUE = "#3B82F6"
+UI_DANGER = "#EF4444"
+UI_WARN = "#F59E0B"
+UI_HOVER = "#1A2733"
+STEP_STATUS_COLORS = {
+    "pending": "#6B7785",
+    "running": "#9B59B6",
+    "verifying": "#F39C12",
+    "awaiting_confirm": "#F59E0B",
+    "done": "#27AE60",
+    "failed": "#EF4444",
+    "cancelled": "#6B7785",
+}
+
+
+def _hex2rgb(value):
+    value = value.lstrip("#")
+    return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _lighten(value, amount=0.14):
+    r, g, b = _hex2rgb(value)
+    r = int(r + (255 - r) * amount)
+    g = int(g + (255 - g) * amount)
+    b = int(b + (255 - b) * amount)
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def _rounded_gradient(width, height, color_top, color_bottom, radius=8):
+    """Vertical gradient clipped to a rounded rectangle, as an RGBA PIL image."""
+    width = max(2, int(width))
+    height = max(2, int(height))
+    radius = max(0, min(int(radius), width // 2, height // 2))
+    top = _hex2rgb(color_top)
+    bottom = _hex2rgb(color_bottom)
+    strip = Image.new("RGB", (1, height))
+    for y in range(height):
+        t = y / max(1, height - 1)
+        strip.putpixel((0, y), (
+            int(top[0] + (bottom[0] - top[0]) * t),
+            int(top[1] + (bottom[1] - top[1]) * t),
+            int(top[2] + (bottom[2] - top[2]) * t),
+        ))
+    gradient = strip.resize((width, height))
+    mask = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, width - 1, height - 1], radius=radius, fill=255)
+    out = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    out.paste(gradient, (0, 0), mask)
+    return out
+
+
+class GradButton(ctk.CTkButton):
+    """A flat CustomTkinter button whose face is a rounded vertical gradient.
+
+    The gradient is a PIL image drawn behind centered text; hover lightens it,
+    disabled greys it, and (responsive=True) it is redrawn on every resize so a
+    full-width button keeps a crisp gradient at any window size.
+    """
+
+    def __init__(self, master, text="", colors=("#10B981", "#0E9F6E"), command=None,
+                 width=120, height=32, corner_radius=8, text_color="#FFFFFF",
+                 font=None, responsive=False, **kwargs):
+        self._grad_colors = colors
+        self._grad_radius = corner_radius
+        self._grad_enabled = True
+        self._grad_responsive = responsive
+        self._grad_w = width
+        self._grad_h = height
+        self._grad_img = None
+        super().__init__(
+            master, text=text, width=width, height=height, corner_radius=corner_radius,
+            fg_color="transparent", hover=False, border_width=0, background_corner_colors=None,
+            text_color=text_color, font=font, command=command, compound="center", **kwargs,
+        )
+        self._render()
+        self.bind("<Enter>", self._grad_on_enter)
+        self.bind("<Leave>", self._grad_on_leave)
+        if responsive:
+            self.bind("<Configure>", self._grad_on_configure)
+
+    def _render(self, hover=False):
+        if not self._grad_enabled:
+            colors = ("#2A3744", "#222F3E")
+        elif hover:
+            colors = (_lighten(self._grad_colors[0]), _lighten(self._grad_colors[1]))
+        else:
+            colors = self._grad_colors
+        w = max(int(self._grad_w), 8)
+        h = max(int(self._grad_h), 8)
+        try:
+            image = _rounded_gradient(w, h, colors[0], colors[1], self._grad_radius)
+            self._grad_img = ctk.CTkImage(light_image=image, dark_image=image, size=(w, h))
+            self.configure(image=self._grad_img)
+        except Exception:
+            self.configure(fg_color=self._grad_colors[0])
+
+    def _grad_on_enter(self, _event=None):
+        if self._grad_enabled:
+            self._render(hover=True)
+
+    def _grad_on_leave(self, _event=None):
+        self._render(hover=False)
+
+    def _grad_on_configure(self, event):
+        if abs(event.width - self._grad_w) > 2 or abs(event.height - self._grad_h) > 2:
+            self._grad_w = event.width
+            self._grad_h = event.height
+            self._render()
+
+    def set_colors(self, colors):
+        self._grad_colors = colors
+        self._render()
+
+    def set_enabled(self, flag):
+        self._grad_enabled = bool(flag)
+        self.configure(state="normal" if flag else "disabled")
+        self._render()
+
+
+class _Tooltip:
+    """Lightweight hover tooltip for a widget (shows a label below it)."""
+
+    def __init__(self, widget, text):
+        self.widget = widget
+        self.text = text
+        self.tip = None
+        widget.bind("<Enter>", self._show, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _show(self, _event=None):
+        if self.tip is not None or not self.text:
+            return
+        try:
+            x = self.widget.winfo_rootx() + self.widget.winfo_width() // 2 - 40
+            y = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
+        except Exception:
+            return
+        try:
+            self.tip = tk.Toplevel(self.widget)
+            self.tip.wm_overrideredirect(True)
+            self.tip.wm_geometry(f"+{x}+{y}")
+            self.tip.attributes("-topmost", True)
+            tk.Label(
+                self.tip, text=self.text, background="#1E2A36", foreground="#E6EDF3",
+                padx=8, pady=3, font=("Segoe UI", 9), borderwidth=0,
+            ).pack()
+        except Exception:
+            self.tip = None
+
+    def _hide(self, _event=None):
+        if self.tip is not None:
+            try:
+                self.tip.destroy()
+            except Exception:
+                pass
+            self.tip = None
 
 
 class AgenticVoiceAssistant(ctk.CTk):
@@ -49,7 +222,7 @@ class AgenticVoiceAssistant(ctk.CTk):
         ctk.set_default_color_theme("dark-blue")
         self.title(WINDOW_TITLE)
         self.geometry(WINDOW_SIZE)
-        self.minsize(960, 640)
+        self.minsize(1300, 720)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._closing = False
         self._ui_queue = queue.Queue()
@@ -103,92 +276,226 @@ class AgenticVoiceAssistant(ctk.CTk):
         threading.Thread(target=self._initialize_engines, name="VoiceAssistantEngineInit", daemon=True).start()
 
     def _build_ui(self):
-        # Header
-        self.header = ctk.CTkFrame(self, fg_color=("white", "#15202B"), corner_radius=0)
-        self.header.grid(row=0, column=0, sticky="ew")
-        self.header.grid_columnconfigure(0, weight=1)
-        self.status_label = ctk.CTkLabel(
-            self.header,
-            text="Loading Core Systems...",
-            font=ctk.CTkFont(size=15, weight="bold"),
-            text_color=("#1A5276", "#5DADE2"),
-        )
-        self.status_label.grid(row=0, column=0, padx=20, pady=(14, 8), sticky="w")
-
-        # Horizontal toolbar
-        self.top_controls = ctk.CTkScrollableFrame(
-            self, orientation="horizontal", height=50,
-            fg_color=("white", "#15202B"), corner_radius=0,
-        )
-        self.top_controls.grid(row=1, column=0, sticky="ew")
-
-        ctk.CTkLabel(self.top_controls, text="Model", text_color=("gray40", "gray70")).pack(
-            side="left", padx=(16, 6)
-        )
+        # Two-pane shell: fixed sidebar (col 0) + fluid content (col 1)
+        self.grid_columnconfigure(0, weight=0)
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+        self.grid_rowconfigure(3, weight=0)
         self.model_var = ctk.StringVar(value=DEFAULT_MODEL)
-        self.model_menu = ctk.CTkOptionMenu(
-            self.top_controls, values=AVAILABLE_MODELS, variable=self.model_var,
-            command=self._on_model_change, width=180, height=32,
-        )
-        self.model_menu.pack(side="left", padx=(0, 8))
-        self.refresh_models_btn = ctk.CTkButton(
-            self.top_controls, text="↻", width=36, height=32, command=self._refresh_models
-        )
-        self.refresh_models_btn.pack(side="left", padx=(0, 10))
-
         self.dry_run_var = ctk.BooleanVar(value=False)
+        self._exec_last_sig = "__init__"
+        self._exec_poll_id = None
+        self._build_sidebar()
+        self._build_content()
+        try:
+            self._refresh_memory()
+        except Exception:
+            logger.exception("Initial memory render failed", extra={"event": "ui.memory_initial_failed"})
+        try:
+            self._exec_poll_id = self.after(1500, self._exec_poll)
+        except Exception:
+            self._exec_poll_id = None
+
+    # ---- Sidebar -------------------------------------------------------
+    def _build_sidebar(self):
+        self.sidebar = ctk.CTkFrame(self, width=200, corner_radius=0, fg_color=UI_SIDEBAR)
+        self.sidebar.grid(row=0, column=0, sticky="nsew")
+        self.sidebar.grid_propagate(False)
+
+        brand = ctk.CTkFrame(self.sidebar, fg_color="transparent")
+        brand.pack(fill="x", padx=16, pady=(16, 8))
+        ctk.CTkLabel(
+            brand, text="◆", font=ctk.CTkFont(size=22, weight="bold"), text_color=UI_ACCENT
+        ).pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(
+            brand, text=WINDOW_TITLE, font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=UI_TEXT, wraplength=150, justify="left", anchor="w",
+        ).pack(side="left")
+
+        ctk.CTkLabel(
+            self.sidebar, text="WORKSPACES & TOOLS", font=ctk.CTkFont(size=10, weight="bold"),
+            text_color=UI_MUTED, anchor="w",
+        ).pack(fill="x", padx=18, pady=(12, 4))
+
+        nav = ctk.CTkFrame(self.sidebar, fg_color="transparent")
+        nav.pack(fill="x", padx=10)
+        self.career_btn = self._nav_button(nav, "💼", "Career", self._show_career)
+        self.automations_btn = self._nav_button(nav, "🧩", "Automations", self._show_automation_catalog)
+        self.schedules_btn = self._nav_button(nav, "🗓", "Schedules", self._show_scheduler)
+        self.skill_author_btn = self._nav_button(nav, "✎", "Skill Author", self._show_skill_author)
+        self.policy_btn = self._nav_button(nav, "🛡", "Policy", self._show_policy)
+        self.audit_btn = self._nav_button(nav, "📋", "Audit Log", self._show_audit_log)
+
+        ctk.CTkLabel(
+            self.sidebar, text="DEVICE PAIRING", font=ctk.CTkFont(size=10, weight="bold"),
+            text_color=UI_MUTED, anchor="w",
+        ).pack(fill="x", padx=18, pady=(12, 4))
+        pair = ctk.CTkFrame(self.sidebar, fg_color="transparent")  # device pairing group
+        pair.pack(fill="x", padx=10)
+        self.mobile_pair_btn = self._nav_button(pair, "📱", "Pair Mobile", self._show_mobile_pairing)
+        self.mobile_remote_btn = self._nav_button(pair, "🔗", "Remote Mobile", self._show_remote_session_qr)
+
+        tail = ctk.CTkFrame(self.sidebar, fg_color="transparent")
+        tail.pack(fill="x", padx=10, pady=(10, 0))
+        self.profile_btn = self._nav_button(tail, "👤", "Profile", self._show_profile)
+        self.help_btn = self._nav_button(tail, "❓", "Help & Docs", self._show_help)
+
+        status_panel = ctk.CTkFrame(self.sidebar, fg_color=UI_PANEL, corner_radius=10)
+        status_panel.pack(side="bottom", fill="x", padx=12, pady=12)
+        self.sidebar_core_label = self._status_row(status_panel, UI_ACCENT, "Agent Core: Active")
+        self.sidebar_models_label = self._status_row(status_panel, UI_BLUE, f"{len(AVAILABLE_MODELS)} Models loaded")
+        self.sidebar_voice_label = self._status_row(status_panel, UI_WARN, "Voice services: starting…")
+
+    def _nav_button(self, parent, icon, text, command):
+        button = ctk.CTkButton(
+            parent, text=f"  {icon}   {text}", command=command, anchor="w",
+            height=33, corner_radius=8, fg_color="transparent", hover_color=UI_HOVER,
+            text_color=UI_TEXT, font=ctk.CTkFont(size=13),
+        )
+        button.pack(fill="x", pady=1)
+        return button
+
+    def _status_row(self, parent, dot_color, text):
+        row = ctk.CTkFrame(parent, fg_color="transparent")
+        row.pack(fill="x", padx=12, pady=3)
+        ctk.CTkLabel(row, text="●", text_color=dot_color, font=ctk.CTkFont(size=11)).pack(side="left", padx=(0, 6))
+        label = ctk.CTkLabel(row, text=text, text_color=UI_MUTED, font=ctk.CTkFont(size=11), anchor="w")
+        label.pack(side="left")
+        return label
+
+    # ---- Content -------------------------------------------------------
+    def _build_content(self):
+        content = ctk.CTkFrame(self, fg_color=UI_BG, corner_radius=0)
+        content.grid(row=0, column=1, sticky="nsew")
+        content.grid_columnconfigure(0, weight=1)
+        content.grid_rowconfigure(1, weight=1)
+        self._build_topbar(content)
+        self._build_tabs(content)
+        self._build_action_bar(content)
+        self._build_security_gate(content)
+        self._build_input(content)
+        self.action_button = ctk.CTkButton(
+            content, text="▶  Start Assistant", font=ctk.CTkFont(size=15, weight="bold"),
+            height=42, corner_radius=12, fg_color="#13B8A6", hover_color="#0FA093",
+            text_color="#FFFFFF", command=self.toggle_assistant,
+        )
+        self.action_button.grid(row=5, column=0, padx=16, pady=(10, 12), sticky="ew")
+        self.action_button.configure(state="disabled")
+
+    def _build_topbar(self, content):
+        topbar = ctk.CTkFrame(content, fg_color=UI_BG, corner_radius=0)
+        topbar.grid(row=0, column=0, sticky="ew", padx=16, pady=(12, 6))
+        topbar.grid_columnconfigure(3, weight=1)
+
+        self.status_pill = ctk.CTkFrame(topbar, fg_color="#102A1E", corner_radius=14)
+        self.status_pill.grid(row=0, column=0, padx=(0, 12))
+        ctk.CTkLabel(self.status_pill, text="●", text_color=UI_ACCENT, font=ctk.CTkFont(size=12)).pack(side="left", padx=(12, 4), pady=5)
+        self.status_label = ctk.CTkLabel(
+            self.status_pill, text="Loading…",
+            font=ctk.CTkFont(size=12, weight="bold"), text_color=UI_ACCENT,
+        )
+        self.status_label.pack(side="left", padx=(0, 14), pady=5)
+
+        model_box = ctk.CTkFrame(topbar, fg_color="transparent")
+        model_box.grid(row=0, column=1, padx=(0, 10))
+        ctk.CTkLabel(model_box, text="Model", text_color=UI_MUTED, font=ctk.CTkFont(size=12)).pack(side="left", padx=(0, 6))
+        self.model_menu = ctk.CTkOptionMenu(
+            model_box, values=AVAILABLE_MODELS, variable=self.model_var,
+            command=self._on_model_change, width=180, height=32,
+            fg_color=UI_CARD, button_color=UI_HOVER, button_hover_color=UI_BORDER,
+            dropdown_fg_color=UI_PANEL, text_color=UI_TEXT,
+        )
+        self.model_menu.pack(side="left", padx=(0, 6))
+        self.refresh_models_btn = ctk.CTkButton(
+            model_box, text="↻", width=34, height=32, command=self._refresh_models,
+            fg_color=UI_CARD, hover_color=UI_HOVER, text_color=UI_TEXT,
+        )
+        self.refresh_models_btn.pack(side="left")
+
         self.dry_run_switch = ctk.CTkSwitch(
-            self.top_controls, text="Dry-Run", variable=self.dry_run_var,
-            command=self._toggle_dry_run,
+            topbar, text="Dry-Run", variable=self.dry_run_var,
+            command=self._toggle_dry_run, progress_color=UI_ACCENT,
         )
-        self.dry_run_switch.pack(side="left", padx=8)
+        self.dry_run_switch.grid(row=0, column=2, padx=(6, 10))
 
-        def _tb(text, color, hover, cmd, width=90):
-            b = ctk.CTkButton(
-                self.top_controls, text=text, width=width, height=32, corner_radius=8,
-                fg_color=color, hover_color=hover, command=cmd,
+        actions = ctk.CTkFrame(topbar, fg_color="transparent")
+        actions.grid(row=0, column=4, sticky="e")
+        RED = ("#C0392B", "#A93226", "#FFFFFF")
+        SLATE = ("#2C3A47", "#374450", "#E6EDF3")
+        self.restart_btn = self._topbar_btn(actions, "Restart", "↻", self._restart_app, fill=RED, width=76)
+        self.stop_speak_btn = self._topbar_btn(actions, "Stop Speaking", "⏸", self._stop_speaking, fill=SLATE, width=104)
+        self.stop_activity_btn = self._topbar_btn(actions, "Stop Activity", "■", self._stop_activity, fill=RED, width=100)
+        self.undo_hist_btn = self._topbar_btn(actions, "Undo History", "↶", self._show_undo_history, width=102)
+        self.clear_history_btn = self._topbar_btn(actions, "Clear", "✕", self._clear_history, width=62)
+        self.export_btn = self._topbar_btn(actions, "Export", "⬇", self._export_conversation, width=72)
+
+    def _topbar_btn(self, parent, label, icon, command, fill=None, width=0):
+        """Solid, always-visible top-bar action button (icon + text). fill=(fg,hover,text) or None=ghost."""
+        if fill:
+            fg, hover, txt = fill
+            border = 0
+        else:
+            fg, hover, txt, border = UI_CARD, UI_HOVER, UI_TEXT, 1
+        button = ctk.CTkButton(
+            parent, text=f"{icon} {label}", command=command, height=30, corner_radius=8,
+            fg_color=fg, hover_color=hover, text_color=txt, font=ctk.CTkFont(size=11),
+            border_width=border, border_color=UI_BORDER,
+        )
+        if width:
+            button.configure(width=width)
+        button.pack(side="left", padx=2)
+        _Tooltip(button, label)
+        return button
+
+    def _build_tabs(self, content):
+        self.tabview = ctk.CTkTabview(
+            content, fg_color=UI_PANEL, corner_radius=12,
+            segmented_button_fg_color=UI_CARD, segmented_button_selected_color=UI_ACCENT,
+            segmented_button_selected_hover_color=UI_ACCENT_HOVER,
+            segmented_button_unselected_color=UI_CARD,
+            segmented_button_unselected_hover_color=UI_HOVER,
+            text_color=UI_TEXT, command=self._on_tab_change,
+        )
+        self.tabview.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 8))
+        self.tabview.add("Console Logs")
+        self.tabview.add("Agent Memory")
+        self.tabview.add("Execution Tree")
+
+        # Left-align the tab buttons and show the status meta on the same header row (right side).
+        self.panel_meta_label = None
+        try:
+            seg = self.tabview._segmented_button
+            info = seg.grid_info()
+            row, col = int(info["row"]), int(info["column"])
+            seg.grid_configure(sticky="w", padx=(12, 0))
+            self.tabview.grid_columnconfigure(col, weight=1)
+            self.panel_meta_label = ctk.CTkLabel(
+                self.tabview, text=f"Model: {DEFAULT_MODEL}  •  Latency: —  •  Status: starting",
+                font=ctk.CTkFont(size=11), text_color=UI_MUTED, anchor="e",
             )
-            b.pack(side="left", padx=3)
-            return b
+            self.panel_meta_label.grid(row=row, column=col, sticky="e", padx=(0, 16))
+        except Exception:
+            logger.exception("Tab header meta layout failed", extra={"event": "ui.tabheader_failed"})
 
-        self.audit_btn = _tb("Audit Log", "#6C3483", "#5B2C6F", self._show_audit_log, 90)
-        self.export_btn = _tb("Export", "#2471A3", "#1A5276", self._export_conversation, 80)
-        self.help_btn = _tb("Help", "#117A65", "#0E6655", self._show_help, 70)
-        self.clear_history_btn = _tb("Clear", "#5D6D7E", "#34495E", self._clear_history, 70)
-        self.schedules_btn = _tb("Schedules", "#148F77", "#0E6655", self._show_scheduler, 90)
-        self.profile_btn = _tb("Profile", "#2874A6", "#1F618D", self._show_profile, 80)
-        self.automations_btn = _tb("Automations", "#7D3C98", "#633974", self._show_automation_catalog, 105)
-        self.undo_hist_btn = _tb("Undo History", "#1E8449", "#196F3D", self._show_undo_history, 110)
-        self.policy_btn = _tb("Policy", "#6C3483", "#5B2C6F", self._show_policy, 80)
-        self.skill_author_btn = _tb("Skill Author", "#CA6F1E", "#A04000", self._show_skill_author, 100)
-        self.restart_btn = _tb("Restart", "#922B21", "#7B241C", self._restart_app, 80)
-        self.stop_speak_btn = _tb("Stop Speaking", "#B9770E", "#9A7D0A", self._stop_speaking, 110)
-        self.stop_activity_btn = _tb("Stop Activity", "#C0392B", "#922B21", self._stop_activity, 110)
-        self.mobile_pair_btn = _tb("Pair Mobile", "#117A65", "#0E6655", self._show_mobile_pairing, 100)
-        self.mobile_remote_btn = _tb("Remote Mobile", "#1F618D", "#154360", self._show_remote_session_qr, 112)
-
-        # Transcript card
-        self.main_card = ctk.CTkFrame(self, fg_color=("white", "#1B2838"), corner_radius=12)
-        self.main_card.grid(row=3, column=0, padx=16, pady=(10, 6), sticky="nsew")
-        self.main_card.grid_columnconfigure(0, weight=1)
-        self.main_card.grid_rowconfigure(0, weight=1)
+        console = self.tabview.tab("Console Logs")
+        console.grid_columnconfigure(0, weight=1)
+        console.grid_rowconfigure(0, weight=1)
         self.transcript_area = ctk.CTkTextbox(
-            self.main_card, font=ctk.CTkFont(size=13), wrap="word",
-            activate_scrollbars=True, fg_color=("gray98", "#121A24"),
-            text_color=("#1C2833", "#E8EEF5"), corner_radius=10,
+            console, font=ctk.CTkFont(family="Consolas", size=13), wrap="word",
+            fg_color="#0A1017", text_color=UI_TEXT, corner_radius=10,
         )
-        self.transcript_area.grid(row=0, column=0, padx=10, pady=10, sticky="nsew")
+        self.transcript_area.grid(row=0, column=0, sticky="nsew", padx=2, pady=(4, 2))
         self.transcript_area.insert("0.0", "Initializing Agent Core...\n")
         self.transcript_area.configure(state="disabled")
         try:
             tb = self.transcript_area._textbox
             tb.tag_config("user", foreground="#5DADE2")
-            tb.tag_config("assistant", foreground="#ABEBC6")
-            tb.tag_config("system", foreground="#95A5A6")
+            tb.tag_config("assistant", foreground="#7EE2B8")
+            tb.tag_config("system", foreground="#8B97A4")
             tb.tag_config("success", foreground="#58D68D")
             tb.tag_config("error", foreground="#F1948A")
-            tb.tag_config("meta", foreground="#7F8C8D")
-            tb.tag_config("divider", foreground="#34495E")
+            tb.tag_config("meta", foreground="#6B7785")
+            tb.tag_config("divider", foreground="#243441")
             tb.tag_config("bold", font=("Segoe UI", 13, "bold"))
             tb.tag_config("italic", font=("Segoe UI", 13, "italic"))
             tb.tag_config("heading", font=("Segoe UI", 14, "bold"), foreground="#F5B041")
@@ -196,45 +503,65 @@ class AgenticVoiceAssistant(ctk.CTk):
         except Exception:
             pass
 
-        # Action bar
+        memory = self.tabview.tab("Agent Memory")
+        memory.grid_columnconfigure(0, weight=1)
+        memory.grid_rowconfigure(1, weight=1)
+        mhead = ctk.CTkFrame(memory, fg_color="transparent")
+        mhead.grid(row=0, column=0, sticky="ew", pady=(2, 4))
+        mhead.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(mhead, text="Agent Memory", font=ctk.CTkFont(size=14, weight="bold"), text_color=UI_TEXT, anchor="w").grid(row=0, column=0, sticky="w", padx=6)
+        ctk.CTkButton(mhead, text="↻ Refresh", width=92, height=28, command=self._refresh_memory, fg_color=UI_CARD, hover_color=UI_HOVER, text_color=UI_TEXT).grid(row=0, column=1, sticky="e", padx=6)
+        self.memory_scroll = ctk.CTkScrollableFrame(memory, fg_color="#0A1017", corner_radius=10)
+        self.memory_scroll.grid(row=1, column=0, sticky="nsew", padx=2, pady=(0, 2))
+        self.memory_scroll.grid_columnconfigure(0, weight=1)
+
+        execution = self.tabview.tab("Execution Tree")
+        execution.grid_columnconfigure(0, weight=1)
+        execution.grid_rowconfigure(1, weight=1)
+        ehead = ctk.CTkFrame(execution, fg_color="transparent")
+        ehead.grid(row=0, column=0, sticky="ew", pady=(2, 4))
+        ehead.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(ehead, text="Execution Tree", font=ctk.CTkFont(size=14, weight="bold"), text_color=UI_TEXT, anchor="w").grid(row=0, column=0, sticky="w", padx=6)
+        ctk.CTkLabel(ehead, text="● live", font=ctk.CTkFont(size=11), text_color=UI_ACCENT, anchor="e").grid(row=0, column=1, sticky="e", padx=6)
+        self.exec_scroll = ctk.CTkScrollableFrame(execution, fg_color="#0A1017", corner_radius=10)
+        self.exec_scroll.grid(row=1, column=0, sticky="nsew", padx=2, pady=(0, 2))
+        self.exec_scroll.grid_columnconfigure(0, weight=1)
+
+    def _build_action_bar(self, content):
         self.action_bar = ctk.CTkFrame(
-            self, fg_color=("#D5F5E3", "#1E3A2F"), corner_radius=10,
-            border_width=1, border_color="#27AE60",
+            content, fg_color="#102A1E", corner_radius=10, border_width=1, border_color=UI_ACCENT,
         )
-        self.action_bar.grid(row=4, column=0, padx=16, pady=(0, 6), sticky="ew")
+        self.action_bar.grid(row=2, column=0, padx=16, pady=(0, 6), sticky="ew")
         self.action_bar.grid_remove()
         self.action_bar.grid_columnconfigure(0, weight=1)
         self.action_bar_label = ctk.CTkLabel(
             self.action_bar, text="", anchor="w", justify="left",
-            font=ctk.CTkFont(size=12), text_color=("#145A32", "#ABEBC6"),
+            font=ctk.CTkFont(size=12), text_color=UI_ACCENT,
         )
         self.action_bar_label.grid(row=0, column=0, padx=(14, 8), pady=10, sticky="ew")
         self.inline_undo_btn = ctk.CTkButton(
             self.action_bar, text="↶ Undo", width=90, height=30, corner_radius=8,
-            fg_color="#27AE60", hover_color="#1E8449", command=self._undo_last_action,
+            fg_color=UI_ACCENT, hover_color=UI_ACCENT_HOVER, command=self._undo_last_action,
         )
         self.inline_undo_btn.grid(row=0, column=1, padx=(0, 12), pady=8)
 
-        # Security gate — high contrast
+    def _build_security_gate(self, content):
         self.gate_frame = ctk.CTkFrame(
-            self, fg_color=("#FDEDEC", "#2C1810"), corner_radius=12,
-            border_width=2, border_color="#E74C3C",
+            content, fg_color="#2A1512", corner_radius=12, border_width=2, border_color="#E74C3C",
         )
-        self.gate_frame.grid(row=5, column=0, padx=16, pady=6, sticky="ew")
+        self.gate_frame.grid(row=3, column=0, padx=16, pady=6, sticky="ew")
         self.gate_frame.grid_remove()
         self.gate_frame.grid_columnconfigure(0, weight=1)
         self.gate_label = ctk.CTkLabel(
             self.gate_frame, text="SECURITY APPROVAL REQUIRED",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=("#922B21", "#F5B7B1"),
+            font=ctk.CTkFont(size=13, weight="bold"), text_color="#F5B7B1",
         )
         self.gate_label.grid(row=0, column=0, padx=16, pady=(12, 4), sticky="w")
         self.gate_cmd_display = ctk.CTkTextbox(
             self.gate_frame, height=110, wrap="word",
             font=ctk.CTkFont(family="Consolas", size=12),
-            fg_color=("#FFFFFF", "#1A1A1A"),
-            text_color=("#1C2833", "#F4F6F7"),
-            border_width=1, border_color=("#E74C3C", "#922B21"), corner_radius=8,
+            fg_color="#140A08", text_color="#F4F6F7",
+            border_width=1, border_color="#922B21", corner_radius=8,
         )
         self.gate_cmd_display.grid(row=1, column=0, padx=16, pady=6, sticky="ew")
         self.gate_cmd_display.configure(state="disabled")
@@ -253,31 +580,225 @@ class AgenticVoiceAssistant(ctk.CTk):
         )
         self.deny_btn.pack(side="left")
 
-        # Input
-        self.input_frame = ctk.CTkFrame(self, fg_color=("white", "#15202B"), corner_radius=12)
-        self.input_frame.grid(row=6, column=0, padx=16, pady=(4, 0), sticky="ew")
+    def _build_input(self, content):
+        self.input_frame = ctk.CTkFrame(content, fg_color=UI_PANEL, corner_radius=12)
+        self.input_frame.grid(row=4, column=0, padx=16, pady=(4, 0), sticky="ew")
         self.input_frame.grid_columnconfigure(0, weight=1)
         self.text_input = ctk.CTkTextbox(
-            self.input_frame, height=76, wrap="word", font=ctk.CTkFont(size=13),
-            fg_color=("gray98", "#0F1419"), text_color=("#1C2833", "#E8EEF5"), corner_radius=10,
+            self.input_frame, height=46, wrap="word", font=ctk.CTkFont(size=13),
+            fg_color="#0A1017", text_color=UI_TEXT, corner_radius=10,
         )
-        self.text_input.grid(row=0, column=0, sticky="ew", padx=(10, 8), pady=10)
-        self.text_input.insert("1.0", "")
+        self.text_input.grid(row=0, column=0, sticky="ew", padx=(12, 8), pady=10)
         self.text_input.bind("<Control-Return>", lambda e: self._send_text())
+        icons = ctk.CTkFrame(self.input_frame, fg_color="transparent")
+        icons.grid(row=0, column=1, padx=(0, 4))
+        self.attach_btn = ctk.CTkButton(icons, text="📎", width=30, height=30, fg_color="transparent", hover_color=UI_HOVER, text_color=UI_MUTED, command=self._attach_file)
+        self.attach_btn.pack(side="left", padx=1)
+        self.mic_btn = ctk.CTkButton(icons, text="🎙", width=30, height=30, fg_color="transparent", hover_color=UI_HOVER, text_color=UI_MUTED, command=self.toggle_assistant)
+        self.mic_btn.pack(side="left", padx=1)
+        self.settings_btn = ctk.CTkButton(icons, text="⚙", width=30, height=30, fg_color="transparent", hover_color=UI_HOVER, text_color=UI_MUTED, command=self._show_policy)
+        self.settings_btn.pack(side="left", padx=1)
         self.send_btn = ctk.CTkButton(
-            self.input_frame, text="Send", width=88, height=76, corner_radius=10,
-            fg_color="#2471A3", hover_color="#1A5276",
+            self.input_frame, text="➤  Send", width=94, height=46, corner_radius=10,
+            fg_color="#3B82F6", hover_color="#2563EB", text_color="#FFFFFF",
             font=ctk.CTkFont(size=14, weight="bold"), command=self._send_text,
         )
-        self.send_btn.grid(row=0, column=1, sticky="ns", padx=(0, 10), pady=10)
+        self.send_btn.grid(row=0, column=2, sticky="ns", padx=(0, 12), pady=10)
 
-        self.action_button = ctk.CTkButton(
-            self, text="▶  Start Assistant", font=ctk.CTkFont(size=16, weight="bold"),
-            height=48, corner_radius=12, fg_color="#1ABC9C", hover_color="#16A085",
-            command=self.toggle_assistant,
+    def _attach_file(self):
+        try:
+            from tkinter import filedialog
+            path = filedialog.askopenfilename(parent=self)
+        except Exception:
+            logger.exception("Attach dialog failed", extra={"event": "ui.attach_failed"})
+            return
+        if path:
+            try:
+                prefix = " " if self.text_input.get("1.0", "end").strip() else ""
+                self.text_input.insert("end", f"{prefix}{path} ")
+                self.text_input.focus_set()
+            except Exception:
+                pass
+
+    # ---- Tab data: memory + execution tree -----------------------------
+    def _on_tab_change(self):
+        try:
+            name = self.tabview.get()
+        except Exception:
+            return
+        if name == "Agent Memory":
+            self._refresh_memory()
+        elif name == "Execution Tree":
+            self._exec_last_sig = "__force__"
+            self._refresh_execution_tree()
+
+    def _clear_children(self, frame):
+        for widget in list(frame.winfo_children()):
+            try:
+                widget.destroy()
+            except Exception:
+                pass
+
+    def _refresh_memory(self):
+        if self._closing:
+            return
+        frame = getattr(self, "memory_scroll", None)
+        if frame is None:
+            return
+        data = {}
+        try:
+            memory = getattr(self.conversation, "memory", None)
+            if memory is not None and hasattr(memory, "_data"):
+                data = dict(memory._data)
+        except Exception:
+            logger.exception("Memory read failed", extra={"event": "ui.memory_read_failed"})
+            data = {}
+        self._clear_children(frame)
+        updated = data.get("updated_at")
+        ctk.CTkLabel(
+            frame, text="What the assistant remembers",
+            font=ctk.CTkFont(size=14, weight="bold"), text_color=UI_TEXT, anchor="w",
+        ).pack(fill="x", padx=12, pady=(12, 2))
+        ctk.CTkLabel(
+            frame, text=(f"Last updated: {updated}" if updated else "No memory saved yet."),
+            font=ctk.CTkFont(size=11), text_color=UI_MUTED, anchor="w",
+        ).pack(fill="x", padx=12, pady=(0, 6))
+
+        prefs = data.get("preferences") or {}
+        paths = data.get("frequent_paths") or []
+        projects = data.get("recent_projects") or []
+        facts = data.get("facts") or []
+
+        self._mem_card(frame, "Preferences", [f"{k} = {v}" for k, v in prefs.items()])
+        self._mem_card(frame, "Frequent paths", [f"{(p.get('label') or p.get('path') or '').strip()}  —  {p.get('path', '')}" for p in paths])
+        self._mem_card(frame, "Recent projects", [f"{p.get('name', '')}  —  {p.get('path', '')}" for p in projects])
+        self._mem_card(frame, "Facts & notes", [str(f) for f in facts])
+
+    def _mem_card(self, parent, title, lines):
+        card = ctk.CTkFrame(parent, fg_color=UI_CARD, corner_radius=10)
+        card.pack(fill="x", padx=10, pady=6)
+        ctk.CTkLabel(
+            card, text=title, font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=UI_ACCENT, anchor="w",
+        ).pack(fill="x", padx=12, pady=(8, 2))
+        rows = lines or ["(none)"]
+        for line in rows:
+            ctk.CTkLabel(
+                card, text=f"•  {line}", font=ctk.CTkFont(size=12),
+                text_color=UI_TEXT, anchor="w", justify="left", wraplength=640,
+            ).pack(fill="x", padx=14, pady=1)
+        ctk.CTkFrame(card, fg_color="transparent", height=6).pack()
+
+    def _refresh_execution_tree(self):
+        if self._closing:
+            return
+        frame = getattr(self, "exec_scroll", None)
+        if frame is None:
+            return
+        plan = None
+        try:
+            snapshot = self.conversation.session_sync.snapshot()
+            if isinstance(snapshot, dict):
+                plan = snapshot.get("active_plan")
+        except Exception:
+            plan = None
+        signature = repr(plan)
+        if signature == getattr(self, "_exec_last_sig", None):
+            return
+        self._exec_last_sig = signature
+        self._clear_children(frame)
+
+        if not isinstance(plan, dict) or not plan.get("steps"):
+            ctk.CTkLabel(
+                frame, text="No plan is running.",
+                font=ctk.CTkFont(size=14, weight="bold"), text_color=UI_TEXT, anchor="w",
+            ).pack(fill="x", padx=14, pady=(14, 2))
+            ctk.CTkLabel(
+                frame,
+                text="When the assistant runs a multi-step plan, every step appears here with live status.",
+                font=ctk.CTkFont(size=11), text_color=UI_MUTED, anchor="w",
+                justify="left", wraplength=640,
+            ).pack(fill="x", padx=14, pady=(0, 8))
+            return
+
+        goal = str(plan.get("goal") or "Plan")
+        status = str(plan.get("status") or "pending")
+        current = plan.get("current_step")
+        header = ctk.CTkFrame(frame, fg_color=UI_CARD, corner_radius=10)
+        header.pack(fill="x", padx=10, pady=(10, 6))
+        ctk.CTkLabel(
+            header, text=goal, font=ctk.CTkFont(size=14, weight="bold"),
+            text_color=UI_TEXT, anchor="w", justify="left", wraplength=620,
+        ).pack(fill="x", padx=12, pady=(10, 2))
+        ctk.CTkLabel(
+            header, text=f"●  {status.upper()}",
+            text_color=STEP_STATUS_COLORS.get(status, UI_MUTED),
+            font=ctk.CTkFont(size=12, weight="bold"), anchor="w",
+        ).pack(fill="x", padx=12, pady=(0, 10))
+
+        for step in plan.get("steps") or []:
+            self._exec_step_row(frame, step, current)
+
+    def _exec_step_row(self, parent, step, current):
+        step_id = step.get("id")
+        status = str(step.get("status") or "pending")
+        color = STEP_STATUS_COLORS.get(status, UI_MUTED)
+        is_current = current is not None and step_id == current
+        row = ctk.CTkFrame(
+            parent, fg_color=(UI_HOVER if is_current else UI_CARD), corner_radius=10,
+            border_width=(1 if is_current else 0), border_color=color,
         )
-        self.action_button.grid(row=7, column=0, padx=16, pady=12, sticky="ew")
-        self.action_button.configure(state="disabled")
+        row.pack(fill="x", padx=10, pady=4)
+        top = ctk.CTkFrame(row, fg_color="transparent")
+        top.pack(fill="x", padx=12, pady=(8, 2))
+        ctk.CTkLabel(top, text="●", text_color=color, font=ctk.CTkFont(size=14)).pack(side="left", padx=(0, 8))
+        ctk.CTkLabel(
+            top, text=f"{step_id}. {step.get('title') or step.get('tool') or 'Step'}",
+            font=ctk.CTkFont(size=13, weight="bold"), text_color=UI_TEXT, anchor="w",
+        ).pack(side="left")
+        ctk.CTkLabel(top, text=status.upper(), font=ctk.CTkFont(size=11), text_color=color).pack(side="right")
+        ctk.CTkLabel(
+            row, text=f"tool: {step.get('tool', '?')}     •     risk: {step.get('risk', 'low')}",
+            font=ctk.CTkFont(size=11), text_color=UI_MUTED, anchor="w",
+        ).pack(fill="x", padx=(32, 12), pady=(0, 8))
+
+    def _exec_poll(self):
+        if self._closing:
+            return
+        try:
+            self._refresh_execution_tree()
+        except Exception:
+            logger.exception("Execution tree poll failed", extra={"event": "ui.exec_tree_poll_failed"})
+        try:
+            self._exec_poll_id = self.after(1500, self._exec_poll)
+        except Exception:
+            self._exec_poll_id = None
+
+    def _update_sidebar_status(self):
+        if self._closing:
+            return
+        try:
+            count = len(self.model_menu.cget("values") or [])
+        except Exception:
+            count = len(AVAILABLE_MODELS)
+        label = getattr(self, "sidebar_models_label", None)
+        if label is not None:
+            try:
+                label.configure(text=f"{count} Models loaded")
+            except Exception:
+                pass
+        if self._stt_ready and self._tts_ready:
+            voice = "Voice services: Ready"
+        elif self._stt_ready or self._tts_ready:
+            voice = "Voice services: Degraded"
+        else:
+            voice = "Voice services: Text-only"
+        voice_label = getattr(self, "sidebar_voice_label", None)
+        if voice_label is not None:
+            try:
+                voice_label.configure(text=voice)
+            except Exception:
+                pass
 
     def _post_ui(self, callback, *args, **kwargs) -> bool:
         """Queue UI work; only the Tk main thread touches widgets."""
@@ -614,7 +1135,8 @@ class AgenticVoiceAssistant(ctk.CTk):
 
             def revoke():
                 remote_session_store.revoke_session(payload["session_id"])
-                status.configure(text="Remote session revoked.")
+                stop_desktop_webrtc_peer(payload["session_id"])
+                status.configure(text="Remote session revoked; desktop WebRTC peer stopped.")
                 revoke_button.configure(state="disabled")
 
             revoke_button = ctk.CTkButton(
@@ -626,6 +1148,8 @@ class AgenticVoiceAssistant(ctk.CTk):
                 buttons, text="Close", command=window.destroy,
             ).pack(side="left", expand=True, fill="x", padx=6)
 
+            peer_state = {"started": False}
+
             def poll_state():
                 if not window.winfo_exists():
                     return
@@ -634,11 +1158,26 @@ class AgenticVoiceAssistant(ctk.CTk):
                     status.configure(text="QR scanned? Complete the connection on the phone. Challenge is still pending.")
                     window.after(1000, poll_state)
                 elif state == "active":
-                    status.configure(text="Phone authenticated. The short-lived remote session is active.")
                     revoke_button.configure(state="normal")
+                    if not peer_state["started"]:
+                        started = start_desktop_webrtc_peer(
+                            payload["session_id"], selected["device_id"],
+                        )
+                        peer_state["started"] = started
+                        if started:
+                            status.configure(
+                                text="Phone authenticated. Desktop WebRTC peer is starting. "
+                                     "Remote commands remain disabled until the secure channel handshake is complete."
+                            )
+                        else:
+                            status.configure(
+                                text="Phone authenticated, but the desktop WebRTC peer could not start. "
+                                     "Check the desktop server and WebRTC dependency configuration."
+                            )
                     window.after(5000, poll_state)
                 else:
-                    status.configure(text="QR expired, was redeemed and closed, or the session was revoked.")
+                    stop_desktop_webrtc_peer(payload["session_id"])
+                    status.configure(text="QR expired, the session ended, or it was revoked. Desktop WebRTC peer stopped.")
                     revoke_button.configure(state="disabled")
 
             poll_state()
@@ -749,6 +1288,7 @@ class AgenticVoiceAssistant(ctk.CTk):
             status = "Ready (text mode; voice services unavailable)"
         self.update_status(status)
         self.update_transcript("[System] Agent core initialized. Text chat remains available.")
+        self._post_ui(self._update_sidebar_status)
         self._post_ui(self._set_voice_button_state, stt_ready)
         self._post_ui(self._schedule_model_refresh)
 
@@ -774,9 +1314,20 @@ class AgenticVoiceAssistant(ctk.CTk):
             if self._closing or not hasattr(self, "status_label"):
                 return
             self.status_label.configure(text=text)
-            self.status_label.configure(
-                text_color=color or ("#1A5276", "#5DADE2")
-            )
+            self.status_label.configure(text_color=color or UI_ACCENT)
+            meta = getattr(self, "panel_meta_label", None)
+            if meta is not None:
+                try:
+                    lat = getattr(getattr(self, "llm", None), "last_latency_ms", None)
+                    if lat is None:
+                        lat_str = "—"
+                    elif lat < 10000:
+                        lat_str = f"{lat}ms"
+                    else:
+                        lat_str = f"{lat / 1000:.1f}s"
+                    meta.configure(text=f"Model: {self.model_var.get()}  •  Latency: {lat_str}  •  Status: {text}")
+                except Exception:
+                    pass
 
         self._post_ui(_apply)
 
@@ -977,7 +1528,10 @@ class AgenticVoiceAssistant(ctk.CTk):
                 line = bm.group(2)
 
             pos = 0
-            pattern = _re.compile(r"(\*\*(.+?)\*\*|\*(.+?)\*|__(.+?)__|_(.+?)_)")
+            # Underscore emphasis (_x_, __x__) is intentionally NOT supported: file
+            # paths and identifiers like ForJob_Master_Job_Tracker use underscores and
+            # must render verbatim. Only * / ** are treated as emphasis.
+            pattern = _re.compile(r"(\*\*(.+?)\*\*|\*(.+?)\*)")
             for m in pattern.finditer(line):
                 if m.start() > pos:
                     _ins(line[pos:m.start()], base_tag)
@@ -985,10 +1539,6 @@ class AgenticVoiceAssistant(ctk.CTk):
                     _ins(m.group(2), base_tag, "bold")
                 elif m.group(3) is not None:
                     _ins(m.group(3), base_tag, "italic")
-                elif m.group(4) is not None:
-                    _ins(m.group(4), base_tag, "bold")
-                elif m.group(5) is not None:
-                    _ins(m.group(5), base_tag, "italic")
                 pos = m.end()
             if pos < len(line):
                 _ins(line[pos:], base_tag)
@@ -1090,6 +1640,10 @@ class AgenticVoiceAssistant(ctk.CTk):
             self.update_transcript(f"[System] Models refreshed: {len(models)} models found")
         else:
             self.update_transcript("[System] No models found from Ollama")
+        try:
+            self._update_sidebar_status()
+        except Exception:
+            pass
 
     def _toggle_dry_run(self):
         self.dry_run_enabled = self.dry_run_var.get()
@@ -1218,6 +1772,46 @@ class AgenticVoiceAssistant(ctk.CTk):
             logger.exception("Profile editor failed to open", extra={"event": "profile.editor_open_failed"})
             self.update_transcript(f"[Profile] Could not open editor: {error}")
 
+    def _fill_input(self, text: str):
+        """Put a ready command into the message box for the user to review and Send."""
+        try:
+            self.text_input.delete("1.0", "end")
+            self.text_input.insert("1.0", text)
+            self.text_input.focus_set()
+            self.update_status("Command ready in message box — edit, then press Send", "#1ABC9C")
+        except Exception as error:
+            self.update_transcript(f"[Career] Fill error: {error}")
+
+    def _show_career(self):
+        if self._closing:
+            return
+        profile_store = getattr(self.conversation, "profile", None)
+        if profile_store is None:
+            self.update_transcript("[Career] Profile storage is unavailable.")
+            return
+        # Read the Master Career Profile (separate store from the personal profile).
+        try:
+            from agent.career_profile import CareerProfileStore
+            career = CareerProfileStore().get_profile()
+        except Exception as error:
+            self.update_transcript(f"[Career] Could not read career profile: {type(error).__name__}")
+            career = {}
+        try:
+            from agent.job_store import JobStore
+            jobs_count = len(JobStore().list_jobs(limit=200))
+        except Exception:
+            jobs_count = 0
+        try:
+            open_career_viewer(
+                self, career, jobs_count=jobs_count,
+                on_fill=self._fill_input,
+                on_run=self._run_scheduler_prompt,
+                on_edit_profile=self._show_profile,
+            )
+        except Exception as error:
+            logger.exception("Career workspace failed to open", extra={"event": "career.viewer_open_failed"})
+            self.update_transcript(f"[Career] Could not open workspace: {type(error).__name__}")
+
     def _show_automation_catalog(self):
         if self._closing:
             return
@@ -1226,15 +1820,9 @@ class AgenticVoiceAssistant(ctk.CTk):
             self.update_transcript("[Automations] Profile storage is unavailable; catalog cannot load.")
             return
         def _toggle_automation(automation_id, enabled):
-            handlers = {
-                "birthday_reminders": self.conversation.set_birthday_reminders_enabled,
-                "daily_language_lesson": self.conversation.set_daily_language_lesson_enabled,
-            }
-            handler = handlers.get(automation_id)
-            if handler is None:
-                raise ValueError("This automation cannot be enabled yet")
-            result = handler(enabled)
-            label = "Birthday reminders" if automation_id == "birthday_reminders" else "Daily language lesson"
+            result = self.conversation.set_local_automation_enabled(automation_id, enabled)
+            definition = get_automation(automation_id)
+            label = definition.title if definition else automation_id
             if result.get("active"):
                 self.update_transcript(f"[Automations] {label} scheduled. The desktop application must remain open.")
             else:
@@ -1246,6 +1834,7 @@ class AgenticVoiceAssistant(ctk.CTk):
                 profile,
                 scheduler=self.conversation.scheduler,
                 on_automation_toggle=_toggle_automation,
+                connected_integrations=self.conversation._connected_integrations(),
             )
         except Exception as error:
             logger.exception("Automation catalog failed to open", extra={"event": "automation.catalog_open_failed"})
@@ -1472,9 +2061,7 @@ class AgenticVoiceAssistant(ctk.CTk):
                 self.update_transcript("[Warning] Speech recognition is not ready. Text chat remains available.")
                 return
             self.is_running = True
-            self.action_button.configure(
-                text="Stop Assistant", fg_color="#C0392B", hover_color="#922B21"
-            )
+            self.action_button.configure(text="■  Stop Assistant", fg_color="#E74C3C", hover_color="#C0392B")
             self._voice_thread = threading.Thread(
                 target=self._voice_loop, name="VoiceCaptureLoop", daemon=True
             )
@@ -1483,9 +2070,7 @@ class AgenticVoiceAssistant(ctk.CTk):
             self.is_running = False
             self.tts.stop()
             self.action_button.configure(
-                text="Start Assistant",
-                fg_color=("#3B8ED0", "#1F6AA5"),
-                hover_color=("#3278B2", "#144875"),
+                text="▶  Start Assistant", fg_color="#13B8A6", hover_color="#0FA093",
                 state="normal" if self._stt_ready else "disabled",
             )
             self.update_status("Stopped")
@@ -1516,9 +2101,7 @@ class AgenticVoiceAssistant(ctk.CTk):
         self.is_running = False
         try:
             self.action_button.configure(
-                text="Start Assistant",
-                fg_color=("#3B8ED0", "#1F6AA5"),
-                hover_color=("#3278B2", "#144875"),
+                text="▶  Start Assistant", fg_color="#13B8A6", hover_color="#0FA093",
                 state="normal" if self._stt_ready else "disabled",
             )
         except Exception:

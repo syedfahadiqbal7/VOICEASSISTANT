@@ -49,7 +49,7 @@ def _profile():
 
 def test_catalog_has_unique_stable_ids_and_all_entries_start_disabled():
     ids = [item.id for item in AUTOMATION_CATALOG]
-    assert len(ids) == 34
+    assert len(ids) == 35
     assert len(ids) == len(set(ids))
     assert set(ids) == set(AUTOMATION_BY_ID)
     assert all(item.default_enabled is False for item in AUTOMATION_CATALOG)
@@ -60,7 +60,8 @@ def test_catalog_lookup_and_category_filter_are_stable():
     assert get_automation("job_search_mon_thu").weekdays == (0, 3)
     assert get_automation("saturday_home_task").weekdays == (5,)
     assert get_automation("sunday_family_tasks").weekdays == (6,)
-    assert len(list_automations("Career")) == 3
+    assert len(list_automations("Career")) == 4
+    assert get_automation("recruiter_mail_scan").weekdays == (0, 2, 4)
     assert get_automation("unknown") is None
 
 

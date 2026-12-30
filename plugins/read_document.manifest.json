@@ -5,7 +5,8 @@
   "author": "VoiceAssistant",
   "entry": "read_document.py",
   "tools": [
-    "read_document"
+    "read_document",
+    "extract_text"
   ],
   "permissions": [
     "filesystem:read"

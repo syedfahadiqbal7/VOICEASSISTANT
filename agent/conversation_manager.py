@@ -22,7 +22,20 @@ from agent.session_sync import SessionSync
 from agent.policy import PolicyEngine
 from agent.outcome_compiler import OutcomeCompiler
 from agent.skill_packs import SkillPackManager
+from agent.simple_automations import (
+    SIMPLE_AUTOMATIONS,
+    SIMPLE_AUTOMATIONS_BY_ID,
+    REGISTERED_LOCAL_AUTOMATION_IDS,
+    local_automation_setting_keys,
+)
+from agent.email_briefing import EMAIL_AUTOMATIONS, EMAIL_AUTOMATION_IDS, email_automation_setting_keys
+from agent.job_discovery_automation import JOB_DISCOVERY_AUTOMATION, JOB_DISCOVERY_AUTOMATION_IDS
 from datetime import datetime as _dt
+
+# Every automation id with a real, registered handler (local + email + career).
+REGISTERED_AUTOMATION_IDS = (
+    REGISTERED_LOCAL_AUTOMATION_IDS | EMAIL_AUTOMATION_IDS | JOB_DISCOVERY_AUTOMATION_IDS
+)
 
 
 class ConversationManager:
@@ -120,6 +133,13 @@ class ConversationManager:
             self._scheduled_execution_ledger_error = str(error)
             print(f"[Scheduler] Durable execution ledger unavailable; scheduled tools blocked: {error}")
 
+        try:
+            from agent.integration_registry import IntegrationConnectionStore
+            self.integration_store = IntegrationConnectionStore()
+        except Exception as error:
+            self.integration_store = None
+            print(f"[Integrations] Connection registry unavailable: {type(error).__name__}")
+
         self.scheduler = JobScheduler(on_job=None)
         self.scheduler.on_job = self._on_scheduled_job
         # Reconcile explicit automation consent before the worker can fire overdue jobs.
@@ -153,6 +173,16 @@ class ConversationManager:
         except Exception as error:
             print(f"[Automations] Profile automation sync failed: {type(error).__name__}")
 
+    def _connected_integrations(self) -> frozenset:
+        """Capabilities backed by a connected, unexpired provider token."""
+        store = getattr(self, "integration_store", None)
+        if store is None:
+            return frozenset()
+        try:
+            return frozenset(store.connected_integrations())
+        except Exception:
+            return frozenset()
+
     def _set_local_automation_enabled(self, setting_key: str, automation_id: str, enabled: bool) -> Dict[str, Any]:
         """Change one explicit local-automation opt-in and reconcile its schedule."""
         if not isinstance(enabled, bool):
@@ -166,8 +196,8 @@ class ConversationManager:
             readiness = automation_readiness(
                 automation_id,
                 profile=profile,
-                connected_integrations=(),
-                registered_handlers={"birthday_reminders", "daily_language_lesson"},
+                connected_integrations=self._connected_integrations(),
+                registered_handlers=REGISTERED_AUTOMATION_IDS,
                 master_enabled=settings["personal_automations_enabled"],
             )
             if not readiness["can_enable"]:
@@ -191,6 +221,22 @@ class ConversationManager:
 
     def set_daily_language_lesson_enabled(self, enabled: bool) -> Dict[str, Any]:
         return self._set_local_automation_enabled("daily_language_lesson_enabled", "daily_language_lesson", enabled)
+
+    def set_job_discovery_enabled(self, enabled: bool) -> Dict[str, Any]:
+        """Opt in/out of the recurring Mon/Thu job-discovery automation."""
+        return self._set_local_automation_enabled(
+            JOB_DISCOVERY_AUTOMATION.setting_key, JOB_DISCOVERY_AUTOMATION.id, enabled
+        )
+
+    def set_local_automation_enabled(self, automation_id: str, enabled: bool) -> Dict[str, Any]:
+        """Enable or disable any registered local or email automation by its id."""
+        keys = local_automation_setting_keys()
+        keys.update(email_automation_setting_keys())
+        keys[JOB_DISCOVERY_AUTOMATION.id] = JOB_DISCOVERY_AUTOMATION.setting_key
+        setting_key = keys.get(str(automation_id))
+        if setting_key is None:
+            raise ValueError(f"This automation cannot be enabled yet: {automation_id}")
+        return self._set_local_automation_enabled(setting_key, str(automation_id), enabled)
 
     def _sync_local_calendar_automation(
         self, *, marker: str, label: str, desired: bool, recurrence: Dict[str, Any], blockers: List[str]
@@ -267,7 +313,85 @@ class ConversationManager:
             },
             blockers=language_blockers,
         )
-        return {"birthday_reminders": birthday, "daily_language_lesson": lesson}
+
+        results = {"birthday_reminders": birthday, "daily_language_lesson": lesson}
+
+        # Integration-free generative automations (budget, dinners, workout, home task).
+        for auto in SIMPLE_AUTOMATIONS:
+            blockers = list(auto.profile_blockers(profile))
+            if not settings["timezone"]:
+                blockers.append("set an IANA timezone in Profile")
+            if not history_ok:
+                blockers.append("scheduler execution history is unavailable")
+            local_time = settings.get(auto.time_key, auto.default_time)
+            results[auto.id] = self._sync_local_calendar_automation(
+                marker="__automation__:" + auto.id,
+                label=auto.label,
+                desired=master and bool(settings.get(auto.setting_key, False)),
+                recurrence=auto.recurrence(local_time=local_time, timezone=settings["timezone"]),
+                blockers=blockers,
+            )
+
+        # Email automations (read-only): require a connected mail provider.
+        connected = self._connected_integrations()
+        for auto in EMAIL_AUTOMATIONS:
+            blockers = []
+            if auto.required_capability not in connected:
+                blockers.append(f"connect an email account ({auto.required_capability})")
+            if not settings["timezone"]:
+                blockers.append("set an IANA timezone in Profile")
+            if not history_ok:
+                blockers.append("scheduler execution history is unavailable")
+            results[auto.id] = self._sync_local_calendar_automation(
+                marker="__automation__:" + auto.id,
+                label=auto.label,
+                desired=master and bool(settings.get(auto.setting_key, False)),
+                recurrence={
+                    "type": "calendar", "frequency": "weekly",
+                    "local_time": settings.get(auto.time_key, auto.default_time),
+                    "timezone": settings["timezone"], "weekdays": list(auto.weekdays),
+                },
+                blockers=blockers,
+            )
+
+        # Career: recurring job discovery (Mon & Thu). It discovers, scores and
+        # saves matches to the encrypted job store and then notifies. It never
+        # writes the Excel tracker — file writes are never auto-approved on a
+        # schedule, so syncing to the workbook stays a manual, gated action.
+        job_auto = JOB_DISCOVERY_AUTOMATION
+        career = profile.get("career") or {}
+        job_blockers: List[str] = []
+        if not career.get("target_roles"):
+            job_blockers.append("add career → target roles in Profile")
+        if not career.get("preferred_locations"):
+            job_blockers.append("add career → preferred locations in Profile")
+        if not settings["timezone"]:
+            job_blockers.append("set an IANA timezone in Profile")
+        if not history_ok:
+            job_blockers.append("scheduler execution history is unavailable")
+        if not job_blockers:
+            try:
+                from agent import job_sources
+                if not job_sources.any_source_available(
+                    integration_store=getattr(self, "integration_store", None)
+                ):
+                    job_blockers.append(
+                        "configure a job source (set an Adzuna/Jooble API key or connect an email account)"
+                    )
+            except Exception:
+                job_blockers.append("job discovery sources are unavailable")
+        results[job_auto.id] = self._sync_local_calendar_automation(
+            marker="__automation__:" + job_auto.id,
+            label=job_auto.label,
+            desired=master and bool(settings.get(job_auto.setting_key, False)),
+            recurrence={
+                "type": "calendar", "frequency": "weekly",
+                "local_time": settings.get(job_auto.time_key, job_auto.default_time),
+                "timezone": settings["timezone"], "weekdays": list(job_auto.weekdays),
+            },
+            blockers=job_blockers,
+        )
+        return results
 
     def _ts(self) -> str:
         return datetime.now().strftime("%H:%M:%S")
@@ -761,6 +885,76 @@ class ConversationManager:
                 f"Action: Python Package Installer (Pip)\n"
                 f"Modules to Install: {args.get('modules')}"
             )
+        elif func_name == "read_inbox":
+            q = str(args.get("query") or "").strip()
+            return (
+                "Action: Read recent emails (read-only)\n"
+                + (f"Filter: {q}" if q else "Filter: (recent mail)")
+            )
+        elif func_name == "cv_generate":
+            fmt = str(args.get("format") or "all").strip()
+            dest = str(args.get("path") or "Desktop/ForJob/CV/").strip()
+            return (
+                "Action: Generate CV from your saved profile (writes files)\n"
+                f"Format: {fmt}\n"
+                f"Output folder: {dest}\n"
+                "Content is taken only from your Master Career Profile — nothing invented."
+            )
+        elif func_name == "job_save":
+            head = " @ ".join(
+                x for x in (str(args.get("title") or ""), str(args.get("company") or "")) if x
+            ) or "(job)"
+            return (
+                "Action: Save a job to your local tracker (encrypted, on this machine)\n"
+                f"Job: {head}\n"
+                f"Source: {str(args.get('source') or 'manual')}\n"
+                "No job board is contacted and nothing is applied to."
+            )
+        elif func_name == "job_set_status":
+            return (
+                "Action: Update a tracked job's status\n"
+                f"Job id: {str(args.get('id') or '')}\n"
+                f"New status: {str(args.get('status') or '')}"
+            )
+        elif func_name == "job_discover":
+            q = str(args.get("query") or "(your target roles)").strip()
+            loc = str(args.get("location") or "(your preferred location)").strip()
+            src = str(args.get("sources") or "all enabled").strip()
+            return (
+                "Action: Search job sources and save matches to your local tracker\n"
+                f"Query: {q}  |  Location: {loc}  |  Sources: {src}\n"
+                "Uses official Adzuna/Jooble APIs and your read-only email alerts. "
+                "Only generic search terms are sent (no name/email). No applications are submitted."
+            )
+        elif func_name == "job_tracker_sync":
+            dest = str(args.get("path") or "Desktop/ForJob/Tracker/ForJob_Master_Job_Tracker.xlsx").strip()
+            return (
+                "Action: Write discovered jobs into your ForJob Excel tracker\n"
+                f"Workbook: {dest}\n"
+                "Append-only — your manually edited rows are left untouched; "
+                "the Dashboard formulas and charts are preserved."
+            )
+        elif func_name == "cover_letter":
+            who = str(args.get("company") or args.get("title") or "the role").strip()
+            fmt = str(args.get("format") or "both").strip()
+            return (
+                "Action: Write a tailored cover letter to a file\n"
+                f"For: {who}  |  Format: {fmt}\n"
+                "Saved under Desktop/ForJob/Applications/. Uses only your real profile "
+                "facts; nothing is submitted."
+            )
+        elif func_name == "email_send":
+            to = str(args.get("to") or "(missing recipient)").strip()
+            subject = str(args.get("subject") or "(no subject)").strip()
+            body = str(args.get("body") or "")
+            preview = " ".join(body.split())[:200]
+            return (
+                "Action: SEND an email on your behalf\n"
+                f"To: {to}\n"
+                f"Subject: {subject}\n"
+                f"Preview: {preview}{'…' if len(body) > 200 else ''}\n"
+                "This sends a real email from your connected mailbox. Review the recipient and text."
+            )
         return f"Unknown action: {func_name}"
 
 
@@ -854,6 +1048,7 @@ class ConversationManager:
             "run", "start", "stop", "execute", "screenshot", "click", "type",
             "search", "download", "kill", "folder", "file", "command", "powershell",
             "docker", "git", "email", "schedule", "read document", "read my",
+            "inbox", "mail", "message", "messages",
             "list installed", "list apps", "list skills", "show process",
             "audit my", "ats check", "forjob",
         ]
@@ -894,6 +1089,46 @@ class ConversationManager:
                 self.session_sync.set_undo_available(bool(self.undo.list_stack()))
             except Exception:
                 pass
+            return True
+        if t in ("email status", "mail status"):
+            statuses = self.email_status()
+            if not statuses:
+                self._log("[Email] Integration registry is unavailable.")
+                return True
+            parts = []
+            for s in statuses:
+                if s["connected"]:
+                    tag = "needs refresh" if s["needs_refresh"] else "ok"
+                    caps = ", ".join(s["capabilities"]) or "none"
+                    parts.append(f"{s['provider']}: {s['account_email']} [{caps}] ({tag})")
+                else:
+                    parts.append(f"{s['provider']}: not connected")
+            self._log("[Email] " + " | ".join(parts))
+            return True
+        if t.startswith("connect email ") or t.startswith("connect mail "):
+            raw = t.split(" ", 2)[2] if len(t.split(" ", 2)) == 3 else ""
+            provider = {"google": "google", "gmail": "google",
+                        "microsoft": "microsoft", "outlook": "microsoft", "ms": "microsoft"}.get(raw.strip())
+            if provider is None:
+                self._log("[Email] Usage: connect email google  |  connect email microsoft")
+                return True
+            self._log(f"[Email] Opening {provider} consent in your browser. Complete sign-in, then return here.")
+            self.start_email_connect(provider)
+            return True
+        if t.startswith("disconnect email ") or t.startswith("disconnect mail "):
+            raw = t.split(" ", 2)[2] if len(t.split(" ", 2)) == 3 else ""
+            provider = {"google": "google", "gmail": "google",
+                        "microsoft": "microsoft", "outlook": "microsoft", "ms": "microsoft"}.get(raw.strip())
+            if provider is None:
+                self._log("[Email] Usage: disconnect email google  |  disconnect email microsoft")
+                return True
+            removed = self.disconnect_email(provider)
+            self._log(f"[Email] Disconnected {provider}." if removed else f"[Email] No {provider} connection found.")
+            return True
+        if self._is_inbox_list_request(t):
+            # Deterministic path so an explicit "show/list my emails" request does
+            # not depend on the local model choosing the read_inbox tool.
+            self._start_inbox_read(self._extract_inbox_query(t))
             return True
         if t.startswith("schedule every ") and " minutes:" in t:
             try:
@@ -1130,6 +1365,350 @@ class ConversationManager:
                 pass
             return False
 
+    def _run_simple_automation(self, auto) -> bool:
+        """Run one integration-free automation on the local model and deliver it locally."""
+        try:
+            if self.profile is None:
+                raise RuntimeError("Encrypted profile storage is unavailable")
+            messages = auto.build_messages(self.profile.get_profile())
+            local_client = getattr(self.llm, "client", None)
+            if local_client is None:
+                raise RuntimeError("Local LLM client is unavailable")
+            # Call the local OpenAI-compatible client directly, exactly like the daily
+            # language lesson: never route these through optional cloud failover.
+            response = local_client.chat.completions.create(
+                model=self.llm.model, messages=messages, timeout=120
+            )
+            content = response.choices[0].message.content
+            if not isinstance(content, str) or not content.strip():
+                raise RuntimeError("Local model returned empty content")
+            body = content.strip()[:8000]
+            self.on_transcript(auto.transcript_prefix + "\n" + body)
+            self.on_status(auto.label + " is ready in the transcript.", "#1ABC9C")
+            try:
+                self.on_speak(auto.speak_text)
+            except Exception:
+                pass
+            return True
+        except Exception as error:
+            self._log(f"[Automations] {auto.id} failed: {type(error).__name__}")
+            try:
+                self.on_status(auto.label + " could not be generated; it will be retried.", "#C0392B")
+            except Exception:
+                pass
+            return False
+
+    def _run_email_briefing(self) -> bool:
+        """Read-only: summarize recent work mail from the connected provider."""
+        try:
+            store = getattr(self, "integration_store", None)
+            if store is None:
+                raise RuntimeError("Integration registry is unavailable")
+            from agent.email_reader import (
+                connected_email_provider, ensure_access_token, fetch_recent_messages,
+            )
+            from agent.email_briefing import build_email_briefing_messages
+            provider = connected_email_provider(store)
+            if provider is None:
+                self.on_status("Email briefing: no email account is connected.", "#7F8C8D")
+                return True
+            access_token = ensure_access_token(store, provider)
+            items = fetch_recent_messages(provider, access_token, max_messages=15, newer_than_days=2)
+            if not items:
+                self.on_transcript("[Weekday Email Briefing]\nNo recent work emails were found.")
+                self.on_status("Email briefing: nothing new.", "#1ABC9C")
+                return True
+            messages = build_email_briefing_messages(items)
+            local_client = getattr(self.llm, "client", None)
+            if local_client is None:
+                raise RuntimeError("Local LLM client is unavailable")
+            response = local_client.chat.completions.create(
+                model=self.llm.model, messages=messages, timeout=120
+            )
+            content = response.choices[0].message.content
+            if not isinstance(content, str) or not content.strip():
+                raise RuntimeError("Local model returned empty content")
+            self.on_transcript("[Weekday Email Briefing]\n" + content.strip()[:8000])
+            self.on_status("Weekday email briefing is ready in the transcript.", "#1ABC9C")
+            try:
+                self.on_speak("Your weekday email briefing is ready in the transcript.")
+            except Exception:
+                pass
+            return True
+        except Exception as error:
+            self._log(f"[Automations] Email briefing failed: {type(error).__name__}")
+            try:
+                self.on_status("Email briefing could not be generated; it will be retried.", "#C0392B")
+            except Exception:
+                pass
+            return False
+
+    def _run_job_discovery_automation(self) -> bool:
+        """Discover, score and save fresh job matches (Mon & Thu).
+
+        Sources are read-only (Adzuna/Jooble search APIs + email job-alerts).
+        Results are scored against the Master Career Profile and saved to the
+        encrypted job store, then the top matches are reported. This NEVER writes
+        the Excel tracker: file writes are never auto-approved on a schedule, so
+        syncing to the workbook stays a manual, gated action the user runs.
+        """
+        try:
+            from agent.career_profile import CareerProfileStore
+            from agent.job_store import JobStore
+            from agent import job_sources
+
+            career_store = CareerProfileStore()
+            profile = career_store.get_profile()
+
+            # Build the search from the Master profile, falling back to the
+            # lightweight user-profile career preferences.
+            try:
+                queries = list(career_store.target_roles() or [])
+            except Exception:
+                queries = []
+            prefs = profile.get("preferences") or {}
+            locs = prefs.get("preferred_locations") or []
+            location = str(locs[0]) if locs else ""
+            if (not queries or not location) and self.profile is not None:
+                try:
+                    up_career = self.profile.get_profile().get("career") or {}
+                except Exception:
+                    up_career = {}
+                if not queries:
+                    queries = list(up_career.get("target_roles") or [])
+                if not location:
+                    up_locs = up_career.get("preferred_locations") or []
+                    location = str(up_locs[0]) if up_locs else ""
+            if not queries:
+                self.on_status("Job discovery: add target roles to your career profile first.", "#7F8C8D")
+                return True
+
+            result = job_sources.discover_and_store(
+                profile, JobStore(), queries, location,
+                integration_store=getattr(self, "integration_store", None),
+            )
+            added, updated = result["added"], result["updated"]
+
+            lines = [f"[Job Discovery] {added} new, {updated} updated for: {', '.join(queries[:4])}"]
+            active = [
+                f"{name} ({rep.get('count', 0)})"
+                for name, rep in (result.get("sources") or {}).items()
+                if rep.get("status") == "ok"
+            ]
+            if active:
+                lines.append("Sources: " + ", ".join(active))
+            for job in (result.get("top") or [])[:5]:
+                score = job.get("score")
+                sc = f"{score:.0f}% " if isinstance(score, (int, float)) else ""
+                title = (job.get("title") or "role")[:60]
+                company = f" — {job.get('company')}" if job.get("company") else ""
+                where = f" [{job.get('location')}]" if job.get("location") else ""
+                lines.append(f"  \u2022 {sc}{title}{company}{where}")
+            if added or updated:
+                lines.append("Say 'sync jobs to tracker' to add them to your Excel tracker.")
+            else:
+                lines.append("No new roles this run.")
+
+            self.on_transcript("\n".join(lines))
+            self.on_status(f"Job discovery: {added} new, {updated} updated.", "#1ABC9C")
+            try:
+                if added:
+                    self.on_speak(f"Job discovery found {added} new role{'s' if added != 1 else ''}.")
+            except Exception:
+                pass
+            return True
+        except Exception as error:
+            self._log(f"[Automations] Job discovery failed: {type(error).__name__}")
+            try:
+                self.on_status("Job discovery could not run; it will be retried.", "#C0392B")
+            except Exception:
+                pass
+            return False
+
+    def _run_recruiter_scan(self) -> bool:
+        """Read-only: triage recent recruiter/interview mail and report with drafts.
+
+        It NEVER sends. Sending a reply is a separate, explicitly-approved
+        email_send call the user makes after reviewing a draft.
+        """
+        try:
+            store = getattr(self, "integration_store", None)
+            if store is None:
+                raise RuntimeError("Integration registry is unavailable")
+            from agent.email_reader import (
+                connected_email_provider, ensure_access_token, fetch_message_bodies,
+            )
+            from agent import recruiter_mail
+
+            provider = connected_email_provider(store)
+            if provider is None:
+                self.on_status("Recruiter scan: no email account is connected.", "#7F8C8D")
+                return True
+            token = ensure_access_token(store, provider)
+            emails = fetch_message_bodies(provider, token, query="",
+                                          max_messages=12, newer_than_days=7)
+            try:
+                from agent.career_profile import CareerProfileStore
+                profile = CareerProfileStore().get_profile()
+            except Exception:
+                profile = {}
+
+            items = recruiter_mail.triage(emails, profile)
+            if not items:
+                self.on_transcript("[Recruiter Scan]\nNo recruiter or interview emails in the last 7 days.")
+                self.on_status("Recruiter scan: nothing new.", "#1ABC9C")
+                return True
+
+            lines = [
+                f"[Recruiter Scan] {len(items)} email(s) worth your attention:",
+                "[Untrusted email content \u2014 review before replying. Nothing was sent.]",
+            ]
+            for i, it in enumerate(items[:6], 1):
+                who = it.get("recruiter_name") or it.get("recruiter_email") or "unknown"
+                lines.append(f"{i}. [{it['category']}] {it.get('subject') or '(no subject)'} \u2014 {who}")
+                lines.append(f"   {it.get('action')}")
+                if it.get("draft"):
+                    lines.append(f"   Draft reply ready for {it['draft']['to']} "
+                                 f"(say 'triage recruiter emails' to see it, then approve email_send).")
+            self.on_transcript("\n".join(lines))
+            self.on_status(f"Recruiter scan: {len(items)} to review.", "#1ABC9C")
+            try:
+                self.on_speak(f"Recruiter scan found {len(items)} email{'s' if len(items) != 1 else ''} to review.")
+            except Exception:
+                pass
+            return True
+        except Exception as error:
+            self._log(f"[Automations] Recruiter scan failed: {type(error).__name__}")
+            try:
+                self.on_status("Recruiter scan could not run; it will be retried.", "#C0392B")
+            except Exception:
+                pass
+            return False
+
+    def connect_email(self, provider: str) -> Dict[str, Any]:
+        """Run the read-only email OAuth consent flow and persist the connection."""
+        store = getattr(self, "integration_store", None)
+        if store is None:
+            raise RuntimeError("Integration registry is unavailable")
+        from agent.email_connect import connect_email as _connect
+        status = _connect(provider, store)
+        try:
+            self.sync_profile_automations()
+        except Exception:
+            pass
+        return status
+
+    def start_email_connect(self, provider: str) -> None:
+        """Run the browser consent flow off the processing thread and report back."""
+        def _worker():
+            try:
+                status = self.connect_email(provider)
+                self._log(
+                    f"[Email] Connected {status.get('account_email')} ({provider}). "
+                    "Enable 'Weekday email briefing' in the Automation Catalog."
+                )
+                self.on_status("Email connected.", "#1ABC9C")
+            except Exception as error:
+                self._log(f"[Email] Connect failed: {error}")
+                self.on_status("Email connect failed.", "#C0392B")
+        threading.Thread(target=_worker, name="email-connect", daemon=True).start()
+
+    def email_status(self) -> List[Dict[str, Any]]:
+        store = getattr(self, "integration_store", None)
+        if store is None:
+            return []
+        return store.list_status()
+
+    def disconnect_email(self, provider: str) -> bool:
+        store = getattr(self, "integration_store", None)
+        if store is None:
+            return False
+        removed = store.disconnect(provider)
+        try:
+            self.sync_profile_automations()
+        except Exception:
+            pass
+        return removed
+
+    # --- On-demand inbox read (deterministic; bypasses LLM tool selection) ---
+    _INBOX_INTENT = (
+        "show", "list", "read", "check", "see", "get", "display", "fetch",
+        "find", "any ", "latest", "recent", "pull up", "what are my",
+        "what's in my", "whats in my",
+    )
+    _INBOX_NOISE = {
+        "list", "all", "show", "read", "check", "see", "get", "display", "fetch",
+        "find", "me", "my", "the", "a", "an", "email", "emails", "mail", "mails",
+        "inbox", "gmail", "outlook", "from", "by", "received", "receive", "sender",
+        "of", "in", "on", "latest", "recent", "today", "todays", "today's", "any",
+        "please", "message", "messages", "that", "i", "new", "unread", "this",
+        "week", "day", "days", "to", "pull", "up", "whats", "what's", "what",
+        "are", "is", "account", "address", "and", "last", "few", "do", "have",
+        "saved", "for",
+    }
+
+    def _is_inbox_list_request(self, t: str) -> bool:
+        """True for a clear 'show/list my emails [from X]' request (read-only)."""
+        t = (t or "").strip().lower()
+        if not t:
+            return False
+        if t in ("email status", "mail status"):
+            return False
+        if t.startswith(("connect ", "disconnect ", "how ", "why ", "explain")):
+            return False
+        if "status" in t:
+            return False
+        # Non-email "message" sources we cannot read — don't hijack those.
+        if any(other in t for other in ("error", "log", "commit", "debug", "console",
+                                        "whatsapp", "slack", "teams", "sms", "text message")):
+            return False
+        # Email keywords, or a bare "message(s)" the user means as mail.
+        if not any(k in t for k in ("email", "emails", "inbox", "gmail", "mail",
+                                    "message", "messages")):
+            return False
+        # Never hijack a compose/mutate phrasing — this path can only read.
+        if any(bad in t for bad in ("send", "write", "reply", "compose", "delete", "forward")):
+            return False
+        return any(v in t for v in self._INBOX_INTENT)
+
+    def _extract_inbox_query(self, t: str) -> str:
+        """Best-effort sender/keyword filter from the request (e.g. 'indeed')."""
+        tokens = re.findall(r"[a-z0-9@._-]+", (t or "").lower())
+        filtered = [w for w in tokens if w not in self._INBOX_NOISE]
+        return " ".join(filtered).strip()[:200]
+
+    def _start_inbox_read(self, query: str) -> None:
+        """Run the read-only inbox read off the processing thread and post it.
+
+        Read-only and user-initiated by an explicit typed command, consistent
+        with the other email meta-commands (connect/disconnect/status) and with
+        the scheduled briefing, which also surfaces mail content without a
+        per-read gate. There is no send/delete path anywhere in this flow.
+        """
+        label = f' from "{query}"' if query else ""
+        try:
+            self.on_status(f"Reading your inbox (read-only){label}...", "#9B59B6")
+        except Exception:
+            pass
+
+        def _worker():
+            try:
+                from tools.inbox_reader import InboxReaderTool
+                store = getattr(self, "integration_store", None)
+                factory = (lambda: store) if store is not None else None
+                result = InboxReaderTool(store_factory=factory).execute(query=query)
+                content = result.get("content") or "No emails to show."
+                self.on_transcript(content[:8000])
+                self.on_status("Inbox read complete.", "#1ABC9C")
+            except Exception as error:
+                self._log(f"[Email] Inbox read failed: {type(error).__name__}")
+                try:
+                    self.on_status("Inbox read failed.", "#C0392B")
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, name="inbox-read", daemon=True).start()
+
     def _on_scheduled_job(self, job: dict):
         """Run scheduled work without handing tool selection to the LLM.
 
@@ -1163,6 +1742,16 @@ class ConversationManager:
             except Exception as error:
                 self._log(f"[Automations] Birthday reminder failed: {type(error).__name__}")
                 return False
+        if prompt == "__automation__:weekday_work_email_briefing":
+            return self._run_email_briefing()
+        if prompt == "__automation__:job_search_mon_thu":
+            return self._run_job_discovery_automation()
+        if prompt == "__automation__:recruiter_mail_scan":
+            return self._run_recruiter_scan()
+        if prompt.startswith("__automation__:"):
+            auto = SIMPLE_AUTOMATIONS_BY_ID.get(prompt.split(":", 1)[1])
+            if auto is not None:
+                return self._run_simple_automation(auto)
         try:
             fast_result = self._execute_scheduled_prompt_fast(prompt, execution_id)
             if fast_result is not None:

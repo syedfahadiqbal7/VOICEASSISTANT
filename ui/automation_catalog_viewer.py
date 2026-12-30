@@ -3,11 +3,46 @@ from __future__ import annotations
 
 import customtkinter as ctk
 
-from agent.automation_catalog import AUTOMATION_CATALOG, automation_readiness
+from agent.automation_catalog import AUTOMATION_CATALOG, automation_readiness, get_automation
+from agent.simple_automations import (
+    REGISTERED_LOCAL_AUTOMATION_IDS,
+    SIMPLE_AUTOMATIONS_BY_ID,
+    local_automation_setting_keys,
+)
+from agent.email_briefing import (
+    EMAIL_AUTOMATION_IDS,
+    EMAIL_AUTOMATIONS_BY_ID,
+    email_automation_setting_keys,
+)
+from agent.job_discovery_automation import (
+    JOB_DISCOVERY_AUTOMATION,
+    JOB_DISCOVERY_AUTOMATION_IDS,
+)
+
+# Every automation id with a real, registered handler (local + email + career).
+_REGISTERED_IDS = (
+    REGISTERED_LOCAL_AUTOMATION_IDS | EMAIL_AUTOMATION_IDS | JOB_DISCOVERY_AUTOMATION_IDS
+)
+
+# Delivery-time setting key per registered automation (the two calendar
+# reminders use their own historical key names).
+_TIME_KEYS = {
+    "birthday_reminders": "birthday_reminder_time",
+    "daily_language_lesson": "daily_language_lesson_time",
+    **{auto_id: auto.time_key for auto_id, auto in SIMPLE_AUTOMATIONS_BY_ID.items()},
+    **{auto_id: auto.time_key for auto_id, auto in EMAIL_AUTOMATIONS_BY_ID.items()},
+    JOB_DISCOVERY_AUTOMATION.id: JOB_DISCOVERY_AUTOMATION.time_key,
+}
+_SETTING_KEYS = {
+    **local_automation_setting_keys(),
+    **email_automation_setting_keys(),
+    JOB_DISCOVERY_AUTOMATION.id: JOB_DISCOVERY_AUTOMATION.setting_key,
+}
 
 
 class AutomationCatalogViewer(ctk.CTkToplevel):
-    def __init__(self, parent, profile_store, scheduler=None, on_automation_toggle=None):
+    def __init__(self, parent, profile_store, scheduler=None, on_automation_toggle=None,
+                 connected_integrations=()):
         super().__init__(parent)
         self.title("Personal Automation Catalog")
         self.geometry("920x780")
@@ -15,6 +50,7 @@ class AutomationCatalogViewer(ctk.CTkToplevel):
         self.profile_store = profile_store
         self.scheduler = scheduler
         self.on_automation_toggle = on_automation_toggle
+        self.connected_integrations = frozenset(connected_integrations)
 
         self.profile = profile_store.get_profile()
         self.global_enabled = bool(self.profile.get("settings", {}).get("personal_automations_enabled", False))
@@ -78,14 +114,11 @@ class AutomationCatalogViewer(ctk.CTkToplevel):
         readiness = automation_readiness(
             item.id,
             profile=profile,
-            connected_integrations=(),
-            registered_handlers={"birthday_reminders", "daily_language_lesson"},
+            connected_integrations=self.connected_integrations,
+            registered_handlers=_REGISTERED_IDS,
             master_enabled=bool(settings.get("personal_automations_enabled", False)),
         )
-        setting_key = {
-            "birthday_reminders": "birthday_reminders_enabled",
-            "daily_language_lesson": "daily_language_lesson_enabled",
-        }.get(item.id)
+        setting_key = _SETTING_KEYS.get(item.id)
         enabled = bool(settings.get(setting_key, False)) if setting_key else False
         active_job = self._automation_job(item.id) if setting_key else None
         active = bool(active_job and active_job.get("enabled") and active_job.get("status") in {"pending", "running"})
@@ -131,7 +164,7 @@ class AutomationCatalogViewer(ctk.CTkToplevel):
         ).pack(anchor="w", padx=10, pady=(0, 8))
 
         if setting_key:
-            action_label = "birthday reminders" if item.id == "birthday_reminders" else "daily language lesson"
+            action_label = item.title.lower()
             button = ctk.CTkButton(
                 card,
                 text=f"Disable {action_label}" if enabled else f"Enable {action_label}",
@@ -155,10 +188,13 @@ class AutomationCatalogViewer(ctk.CTkToplevel):
             result = self.on_automation_toggle(automation_id, enabled)
             if result.get("active"):
                 settings = self.profile_store.get_profile()["settings"]
-                time_key = "birthday_reminder_time" if automation_id == "birthday_reminders" else "daily_language_lesson_time"
-                label = "Birthday reminders" if automation_id == "birthday_reminders" else "Daily language lesson"
+                time_key = _TIME_KEYS.get(automation_id)
+                definition = get_automation(automation_id)
+                label = definition.title if definition else automation_id
+                when = settings.get(time_key) if time_key else None
+                scheduled = f" scheduled for {when} local time." if when else " scheduled."
                 self.status.configure(
-                    text=f"{label} scheduled for {settings[time_key]} local time. The desktop app must remain open.",
+                    text=f"{label}{scheduled} The desktop app must remain open.",
                     text_color="#27AE60",
                 )
             else:
@@ -194,10 +230,12 @@ class AutomationCatalogViewer(ctk.CTkToplevel):
         }.get(item.cadence, item.cadence)
 
 
-def open_automation_catalog_viewer(parent, profile_store, scheduler=None, on_automation_toggle=None):
+def open_automation_catalog_viewer(parent, profile_store, scheduler=None, on_automation_toggle=None,
+                                   connected_integrations=()):
     return AutomationCatalogViewer(
         parent,
         profile_store,
         scheduler=scheduler,
         on_automation_toggle=on_automation_toggle,
+        connected_integrations=connected_integrations,
     )

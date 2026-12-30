@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -54,6 +55,7 @@ class LLMClient:
         self.model = DEFAULT_MODEL
         self.last_provider = "local"  # local | cloud
         self.last_error: Optional[str] = None
+        self.last_latency_ms: Optional[int] = None  # wall-clock of the last chat() round-trip
         self.failover_cfg = self._load_failover_cfg()
         self._cloud_client: Optional[OpenAI] = None
 
@@ -170,7 +172,10 @@ class LLMClient:
                 if self.client is None:
                     raise RuntimeError("The 'openai' Python package is required for Ollama's OpenAI-compatible API client.")
                 self.last_provider = "local"
-                return self.client.chat.completions.create(**kwargs_local)
+                _t0 = time.perf_counter()
+                result = self.client.chat.completions.create(**kwargs_local)
+                self.last_latency_ms = int((time.perf_counter() - _t0) * 1000)
+                return result
             except Exception as e:
                 self.last_error = str(e)
                 if not (cfg.get("enabled") and self._is_failover_error(e)):
@@ -200,7 +205,10 @@ class LLMClient:
 
         self.last_provider = "cloud"
         print(f"[LLMClient] Cloud request model={cloud_model} (messages redacted)")
-        return cloud.chat.completions.create(**kwargs_cloud)
+        _t0 = time.perf_counter()
+        result = cloud.chat.completions.create(**kwargs_cloud)
+        self.last_latency_ms = int((time.perf_counter() - _t0) * 1000)
+        return result
 
     def get_available_models(self) -> list[str]:
         """Ollama se live installed models fetch karo."""

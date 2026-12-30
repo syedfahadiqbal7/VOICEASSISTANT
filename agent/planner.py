@@ -26,6 +26,7 @@ Rules:
 6. write_developer_code content = REAL file text only. Never "echo x > file".
 7. risk: low | medium | high
 8. needs_confirmation: true if medium/high risk or 2+ mutating steps
+9. CV/resume tools (forjob_ats_check, or read_document used to read a CV) need the user's REAL CV file path ending in .docx, .pdf or .txt. NEVER pass a tracker, workbook or .xlsx (e.g. a job-tracker you just created) as the CV. If the user has not given a CV path, do NOT add such a step.
 
 JSON only:
 {"goal":"...","needs_confirmation":false,"steps":[{"id":1,"title":"...","tool":"...","arguments":{},"success_check":{"type":"file_exists","path":"..."},"risk":"low"}]}
@@ -79,6 +80,13 @@ class Planner:
                     return False, f"Step {i} write_developer_code missing content"
             if tool == "open_app" and not args.get("target"):
                 return False, f"Step {i} open_app missing target"
+            if tool == "forjob_ats_check":
+                fp = str(args.get("filepath") or "").strip().lower()
+                if not fp or fp.endswith(".xlsx") or "tracker" in fp:
+                    return False, (
+                        f"Step {i} forjob_ats_check needs the user's CV file "
+                        "(.docx/.pdf/.txt), not a tracker or .xlsx"
+                    )
             check = step.get("success_check") or {"type": "always_true"}
             if not isinstance(check, dict) or "type" not in check:
                 return False, f"Step {i} missing success_check.type"
