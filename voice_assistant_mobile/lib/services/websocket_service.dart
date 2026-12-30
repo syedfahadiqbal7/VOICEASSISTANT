@@ -14,6 +14,7 @@ import 'signaling_envelope.dart';
 import 'ice_server_configuration.dart';
 import 'remote_signaling_service.dart';
 import 'mobile_webrtc_peer.dart';
+import 'mobile_webrtc_session.dart';
 
 class WebSocketService extends ChangeNotifier {
   WebSocketChannel? _channel;
