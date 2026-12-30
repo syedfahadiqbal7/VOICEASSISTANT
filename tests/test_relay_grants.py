@@ -169,6 +169,44 @@ def test_rejects_session_lifetime_not_longer_than_qr_or_over_eight_hours():
         create_relay_qr_payload(**args, session_ttl_seconds=8 * 60 * 60 + 1)
 
 
+def test_signs_device_bound_ephemeral_ice_configuration():
+    identity = FakeIdentityStore()
+    registry = FakeRegistry()
+    now_seconds = int(time.time())
+    secret = "t" * 48
+    username = f"{now_seconds + 4 * 60 * 60 + 300}:{registry.device_id}"
+    credential = base64.b64encode(
+        hmac.new(secret.encode(), username.encode(), hashlib.sha1).digest()
+    ).decode("ascii")
+    ice_servers = [{
+        "urls": ["turn:turn.example.net:3478"],
+        "username": username,
+        "credential": credential,
+    }]
+    payload = create_relay_qr_payload(
+        device_id=registry.device_id,
+        relay_url="wss://relay.example.com",
+        audience="voiceassistant-relay",
+        identity_store=identity,
+        device_registry=registry,
+        ttl_seconds=120,
+        session_ttl_seconds=4 * 60 * 60,
+        ice_servers=ice_servers,
+        now_ms=now_seconds * 1000,
+    )
+    grant = payload["grant"]
+    signed_config = {
+        "protocol_version": 1,
+        "session_id": grant["session_id"],
+        "mobile_id": grant["mobile_id"],
+        "session_expires_at_ms": grant["session_expires_at_ms"],
+        "ice_servers": payload["ice_servers"],
+    }
+    signature = base64.urlsafe_b64decode(payload["ice_config_signature"] + "==")
+    identity.key.public_key().verify(signature, canonical_json(signed_config))
+    assert secret not in str(payload)
+
+
 def test_rejects_invalid_ttl_and_device_id():
     args = {
         "device_id": "b" * 32,

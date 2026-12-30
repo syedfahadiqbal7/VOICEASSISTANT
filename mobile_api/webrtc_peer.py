@@ -24,41 +24,10 @@ from mobile_api.webrtc_command_bridge import (
 _DATA_CHANNEL_LABEL = "voiceassistant.transport.v1"
 _MAX_SDP_BYTES = 16 * 1024
 _MAX_CHANNEL_MESSAGE_BYTES = 4096
-_MAX_BUFFERED_CHANNEL_BYTES = 64 * 1024
 
 
 class WebRtcPeerError(RuntimeError):
     """The desktop WebRTC peer could not be safely created or negotiated."""
-
-
-def _send_bounded_data_channel_response(
-    channel,
-    response: dict[str, Any],
-    *,
-    on_backpressure: Callable[[], None] | None = None,
-) -> None:
-    """Send one bounded response without allowing an unbounded SCTP buffer."""
-    frame = json.dumps(
-        {"type": "remote.response", "response": response},
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
-    if len(frame.encode("utf-8")) > _MAX_CHANNEL_MESSAGE_BYTES:
-        frame = json.dumps({
-            "type": "remote.response",
-            "response": {
-                "type": "error",
-                "message": "Remote response exceeds the secure transport size limit",
-            },
-        }, separators=(",", ":"))
-    buffered = getattr(channel, "bufferedAmount", None)
-    if type(buffered) is not int or buffered < 0:
-        raise WebRtcCommandBridgeError("WebRTC DataChannel buffer state is unavailable")
-    if buffered + len(frame.encode("utf-8")) > _MAX_BUFFERED_CHANNEL_BYTES:
-        if on_backpressure is not None:
-            on_backpressure()
-        raise WebRtcCommandBridgeError("WebRTC DataChannel backpressure limit reached")
-    channel.send(frame)
 
 
 def _validate_ice_servers(value: Any, mobile_device_id: str) -> list[dict[str, Any]]:
@@ -437,8 +406,7 @@ class DesktopWebRtcSession:
 
     def _queue_remote_command(self, value: dict[str, Any]) -> None:
         if (
-            not self._enable_command_bridge
-            or not self._remote_auth_completed
+            not self._remote_auth_completed
             or self._remote_auth_ticket is None
             or self._command_requests is None
         ):
@@ -469,11 +437,19 @@ class DesktopWebRtcSession:
                 access_ticket=ticket,
             )
             def send_response(response: dict[str, Any]) -> None:
-                _send_bounded_data_channel_response(
-                    channel,
-                    response,
-                    on_backpressure=lambda: self._status("remote_response_backpressure"),
-                )
+                frame = json.dumps({
+                    "type": "remote.response", "response": response,
+                }, separators=(",", ":"), ensure_ascii=False)
+                if len(frame.encode("utf-8")) > _MAX_CHANNEL_MESSAGE_BYTES:
+                    frame = json.dumps({
+                        "type": "remote.response",
+                        "response": {
+                            "type": "error",
+                            "message": "Remote response exceeds the secure transport size limit",
+                        },
+                    }, separators=(",", ":"))
+                    self._status("remote_response_rejected")
+                channel.send(frame)
 
             await adapter.run(
                 requests=requests,

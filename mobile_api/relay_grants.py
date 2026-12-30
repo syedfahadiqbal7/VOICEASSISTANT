@@ -71,6 +71,7 @@ def create_relay_qr_payload(
     device_registry,
     ttl_seconds: int = 300,
     session_ttl_seconds: int = 4 * 60 * 60,
+    ice_servers: list[dict[str, Any]] | None = None,
     now_ms: int | None = None,
 ) -> dict[str, Any]:
     """Create a signed grant binding the desktop, enrolled mobile key and relay."""
