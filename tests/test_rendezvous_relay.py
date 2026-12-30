@@ -25,7 +25,10 @@ def _keypair():
     return private, _b64(public)
 
 
-def _grant(desktop_key, desktop_public, mobile_public, *, session_id=None, expires=None):
+def _grant(
+    desktop_key, desktop_public, mobile_public, *,
+    session_id=None, expires=None, session_expires=None,
+):
     now = int(time.time() * 1000)
     value = {
         "protocol_version": 1,
@@ -38,6 +41,7 @@ def _grant(desktop_key, desktop_public, mobile_public, *, session_id=None, expir
         "mobile_public_key": mobile_public,
         "issued_at_ms": now,
         "expires_at_ms": expires or now + 60_000,
+        "session_expires_at_ms": session_expires or now + 4 * 60 * 60 * 1000,
     }
     return value, _b64(desktop_key.sign(canonical_json(value)))
 
@@ -126,6 +130,48 @@ def test_relay_rejects_wrong_audience_and_expired_grants():
     else:
         raise AssertionError("Expired grant was accepted")
 
+
+
+def test_relay_rejects_session_lifetime_beyond_server_limit():
+    desktop_key, desktop_public = _keypair()
+    _, mobile_public = _keypair()
+    now = int(time.time() * 1000)
+    grant, _ = _grant(
+        desktop_key, desktop_public, mobile_public,
+        session_expires=now + 8 * 60 * 60 * 1000 + 1,
+    )
+    signature = _b64(desktop_key.sign(canonical_json(grant)))
+    try:
+        validate_grant(
+            grant, signature, session_id=grant["session_id"],
+            audience="test-relay", now_ms=now,
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Overlong relay session lifetime was accepted")
+
+
+def test_active_relay_session_survives_qr_authentication_expiry():
+    desktop_key, desktop_public = _keypair()
+    mobile_key, mobile_public = _keypair()
+    now = int(time.time() * 1000)
+    grant, signature = _grant(
+        desktop_key, desktop_public, mobile_public,
+        expires=now + 1_000,
+        session_expires=now + 5_000,
+    )
+    client = TestClient(create_app(audience="test-relay"))
+    with client.websocket_connect(f"/v1/relay/{grant['session_id']}/desktop") as desktop:
+        _authenticate(desktop, "desktop", grant, signature, desktop_key)
+        with client.websocket_connect(f"/v1/relay/{grant['session_id']}/mobile") as mobile:
+            _authenticate(mobile, "mobile", grant, signature, mobile_key)
+            assert desktop.receive_json()["type"] == "relay.peer_ready"
+            assert mobile.receive_json()["type"] == "relay.peer_ready"
+            time.sleep(1.1)
+            message = '{"type":"sdp.offer","payload":{"sdp":"session-still-active"}}'
+            desktop.send_text(message)
+            assert mobile.receive_text() == message
 
 
 def test_relay_rejects_unsafe_signed_relay_origin():

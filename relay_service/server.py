@@ -28,6 +28,7 @@ _ID = re.compile(r"^[0-9a-f]{32}$")
 _B64 = re.compile(r"^[A-Za-z0-9_-]+$")
 MAX_FRAME_BYTES = 64 * 1024
 MAX_GRANT_TTL_MS = 15 * 60 * 1000
+MAX_SESSION_TTL_MS = 8 * 60 * 60 * 1000
 CLOCK_SKEW_MS = 30_000
 AUTH_TIMEOUT_SECONDS = 5
 PEER_WAIT_SECONDS = 120
@@ -92,6 +93,7 @@ def validate_grant(grant: Any, signature: Any, *, session_id: str,
     required = {
         "protocol_version", "audience", "relay_url", "session_id", "desktop_id", "mobile_id",
         "desktop_public_key", "mobile_public_key", "issued_at_ms", "expires_at_ms",
+        "session_expires_at_ms",
     }
     if set(grant) != required:
         raise RelayAuthError("Relay grant fields do not match protocol")
@@ -116,13 +118,23 @@ def validate_grant(grant: Any, signature: Any, *, session_id: str,
             raise RelayAuthError("Invalid relay identity")
     issued = grant["issued_at_ms"]
     expires = grant["expires_at_ms"]
+    session_expires = grant["session_expires_at_ms"]
     now = int(time.time() * 1000) if now_ms is None else now_ms
-    if type(issued) is not int or type(expires) is not int:
+    if (
+        type(issued) is not int or type(expires) is not int
+        or type(session_expires) is not int
+    ):
         raise RelayAuthError("Invalid relay grant timestamps")
     if issued > now + CLOCK_SKEW_MS or expires <= now:
-        raise RelayAuthError("Relay grant is expired or not yet valid")
+        raise RelayAuthError("Relay authentication grant is expired or not yet valid")
     if expires <= issued or expires - issued > MAX_GRANT_TTL_MS:
-        raise RelayAuthError("Relay grant lifetime is invalid")
+        raise RelayAuthError("Relay authentication grant lifetime is invalid")
+    if (
+        session_expires <= expires
+        or session_expires - issued > MAX_SESSION_TTL_MS
+        or session_expires <= now
+    ):
+        raise RelayAuthError("Relay session lifetime is invalid or exceeds its limit")
     desktop_key = _decode_key(grant["desktop_public_key"])
     _decode_key(grant["mobile_public_key"])
     _verify(desktop_key, signature, canonical_json(grant))
@@ -321,7 +333,7 @@ def create_app(*, audience: str | None = None, hub: RendezvousHub | None = None)
                 grant, side, challenge, auth["issued_at_ms"], auth["proof_signature"]
             )
             if not await relay_hub.attach(
-                session_id, side, websocket, grant["expires_at_ms"],
+                session_id, side, websocket, grant["session_expires_at_ms"],
                 hashlib.sha256(canonical_json(grant)).hexdigest(),
             ):
                 await websocket.close(code=1008, reason="Session is full or expired")
@@ -345,14 +357,14 @@ def create_app(*, audience: str | None = None, hub: RendezvousHub | None = None)
             await websocket.send_text('{"type":"relay.peer_ready","protocol_version":1}')
             while True:
                 remaining_seconds = max(
-                    0.1, (grant["expires_at_ms"] - int(time.time() * 1000)) / 1000
+                    0.1, (grant["session_expires_at_ms"] - int(time.time() * 1000)) / 1000
                 )
                 try:
                     raw = await asyncio.wait_for(
                         websocket.receive_text(), timeout=remaining_seconds
                     )
                 except asyncio.TimeoutError:
-                    await websocket.close(code=1008, reason="Relay grant expired")
+                    await websocket.close(code=1008, reason="Relay session expired")
                     break
                 frame_size = len(raw.encode("utf-8"))
                 if frame_size > MAX_FRAME_BYTES:
