@@ -35,6 +35,7 @@ pdfminer.six>=20231228
 cryptography>=44.0
 aiortc==1.17.2
 av==18.1.1
+PyJWT[crypto]>=2.10,<3
 tzdata>=2024.1; platform_system == "Windows"
 reportlab>=4.0
 pandas>=2.1
