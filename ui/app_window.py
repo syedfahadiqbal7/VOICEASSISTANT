@@ -901,8 +901,23 @@ class AgenticVoiceAssistant(ctk.CTk):
                 messagebox.showerror("Could not start mobile pairing", str(error), parent=self)
                 return
         else:
-            # Advanced: the user configured their own trusted HTTPS origin.
+            # Advanced: the user configured their own HTTPS origin via
+            # VOICEASSISTANT_MOBILE_PUBLIC_URL. If we are still serving our own
+            # self-signed certificate (a local TLS cert file is configured), pin
+            # it in the QR too — otherwise the phone falls back to CA validation
+            # and rejects the self-signed cert (CERTIFICATE_VERIFY_FAILED). A true
+            # CA-trusted reverse proxy configures no local cert file, so the
+            # fingerprint stays omitted and normal validation applies.
             endpoint = self._user_public_url
+            certfile = os.environ.get("VOICEASSISTANT_TLS_CERTFILE", "").strip()
+            if certfile:
+                try:
+                    cert_fingerprint = mobile_auto_cert.fingerprint_of_cert_file(certfile)
+                except Exception:
+                    logger.exception(
+                        "Could not read configured TLS cert fingerprint for QR",
+                        extra={"event": "mobile.advanced_cert_fp_failed"},
+                    )
 
         try:
             identity_store = RemoteIdentityStore()

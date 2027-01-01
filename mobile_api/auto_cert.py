@@ -69,6 +69,17 @@ def fingerprint_of_der(der_bytes: bytes) -> str:
     return hashlib.sha256(der_bytes).hexdigest()
 
 
+def fingerprint_of_cert_file(cert_path) -> str:
+    """Pin fingerprint (lowercase hex SHA-256 of the DER) for a PEM cert file.
+
+    Used when the desktop serves its own self-signed certificate via an
+    operator-configured HTTPS origin, so the QR can still pin it.
+    """
+    pem = Path(cert_path).read_bytes()
+    cert = x509.load_pem_x509_certificate(pem)
+    return fingerprint_of_der(cert.public_bytes(serialization.Encoding.DER))
+
+
 def _normalise_ips(ip_addresses) -> list[str]:
     seen: list[str] = []
     # Always include loopback so the same certificate serves local tooling too.
