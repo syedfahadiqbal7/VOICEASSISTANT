@@ -1,11 +1,14 @@
 # agent/conversation_manager.py
 import json
+import logging
 import time
 from datetime import datetime
 import queue
 import re
 import threading
 from typing import Callable, Optional, List, Dict, Any
+
+logger = logging.getLogger(__name__)
 from config import SYSTEM_PROMPT
 from agent.llm_client import LLMClient
 from agent.tool_registry import ToolRegistry
@@ -399,6 +402,11 @@ class ConversationManager:
     def _log(self, text: str, *, stamp: bool = True):
         """One timestamp per message block (multi-line safe)."""
         text = "" if text is None else str(text)
+        try:
+            preview = text if len(text) <= 2000 else text[:2000] + f"...(+{len(text) - 2000} chars)"
+            logger.info("%s", preview, extra={"event": "transcript"})
+        except Exception:
+            pass
         if not stamp:
             self.on_transcript(text)
             return

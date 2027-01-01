@@ -939,6 +939,14 @@ class AgenticVoiceAssistant(ctk.CTk):
                 tls_cert_fingerprint=cert_fingerprint,
             )
             qr_bitmap = qrcode.make(json.dumps(payload, separators=(",", ":"))).get_image()
+            logger.info(
+                "Mobile pairing QR ready: mode=%s endpoint=%s cert_pinned=%s fingerprint=%s",
+                "auto" if self._auto_pairing else "advanced",
+                endpoint,
+                "tls_cert_fingerprint" in payload,
+                payload.get("tls_cert_fingerprint", "<none>"),
+                extra={"event": "mobile.pairing_qr_ready"},
+            )
         except Exception as error:
             logger.exception("Could not create mobile pairing QR", extra={"event": "mobile.pairing_qr_failed"})
             messagebox.showerror("Could not create pairing QR", str(error), parent=self)
@@ -1604,6 +1612,11 @@ class AgenticVoiceAssistant(ctk.CTk):
         cert = mobile_auto_cert.ensure_auto_cert(all_ips)
         port = 8765
         endpoint = f"https://{primary}:{port}"
+        logger.info(
+            "LAN pairing prep: primary_ip=%s all_ips=%s cert_fingerprint=%s cert_path=%s",
+            primary, all_ips, cert.fingerprint_sha256, cert.cert_path,
+            extra={"event": "mobile.lan_pairing_prep"},
+        )
 
         with self._lan_pairing_lock:
             # These env vars configure the (re)started uvicorn listener: serve the
@@ -1613,12 +1626,25 @@ class AgenticVoiceAssistant(ctk.CTk):
             os.environ["VOICEASSISTANT_MOBILE_PUBLIC_URL"] = endpoint
             os.environ["VOICEASSISTANT_MOBILE_HOST"] = "0.0.0.0"
             if not self._lan_pairing_active:
+                logger.info(
+                    "Rebinding mobile API to LAN 0.0.0.0:%s with TLS", port,
+                    extra={"event": "mobile.lan_rebind"},
+                )
                 self._restart_mobile_server_lan()
                 self._lan_pairing_active = True
+            else:
+                logger.info(
+                    "Mobile API already LAN-active; cert env refreshed without restart",
+                    extra={"event": "mobile.lan_rebind_skipped"},
+                )
 
         # Best-effort inbound firewall rule; may show one UAC prompt.
         try:
             status = mobile_firewall.ensure_firewall_rule(port)
+            logger.info(
+                "Firewall rule status: %s", status,
+                extra={"event": "mobile.firewall_status"},
+            )
             if status == mobile_firewall.NEEDS_ELEVATION:
                 self.update_transcript(
                     "[Mobile] Could not add the firewall rule automatically. If your "
