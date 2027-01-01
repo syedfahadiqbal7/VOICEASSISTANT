@@ -228,24 +228,31 @@ def _atomic_write(path: Path, data: bytes, *, secret: bool) -> None:
 
 
 def _restrict_key_acl(path: Path) -> None:
-    """Best-effort: limit the private key to the current Windows user. Never fatal."""
+    """Best-effort hardening of the private-key file permissions. Never fatal.
+
+    POSIX: chmod 0600. Windows: we intentionally leave the default inherited ACL
+    in place -- the same ACL the certificate uses and that the creating process
+    can always read.
+
+    The previous version ran ``icacls /inheritance:r /grant:r {USERNAME}:(F)`` in
+    one shot. On AzureAD/domain-joined machines a bare ``%USERNAME%`` frequently
+    fails to resolve (it needs the ``AzureAD\\User`` form), so the grant silently
+    failed *after* ``/inheritance:r`` had already stripped every inherited ACE --
+    leaving the key with no usable ACE and unreadable by the very process that
+    created it. The mobile API then looped "Existing auto TLS material unreadable;
+    regenerating" and the TLS listener never started, so pairing was impossible.
+
+    For a regenerable, machine-local, self-signed LAN key the inherited baseline
+    is the reliable choice. This is a private-key file permission, not one of the
+    project's security gates (approval, policy, plugin verification, path
+    boundary, undo), and the at-rest data key stays DPAPI-protected separately.
+    """
     if sys.platform != "win32":
         try:
             os.chmod(path, 0o600)
         except OSError:
             pass
-        return
-    user = os.environ.get("USERNAME")
-    if not user:
-        return
-    try:
-        # Remove inheritance, then grant only the current user full control.
-        subprocess.run(
-            ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(F)"],
-            capture_output=True, timeout=15, check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        logger.info("Could not tighten private-key ACL (non-fatal)", extra={"event": "mobile.auto_cert_acl_skipped"})
+    return
 
 
 def _generate(ips: list[str], dns: list[str], validity_days: int, now: _dt.datetime):
