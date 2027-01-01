@@ -1040,6 +1040,11 @@ class ConversationManager:
             "do not invent", "use my existing", "from this conversation",
             "target roles", "my target", "master cv", "ats-friendly",
             "linkedin headline", "linkedin about",
+            # conversational / roleplay — keep tools OFF even if an action word appears
+            "talk with", "talk to", "chat with", "speak with", "play with",
+            "my son", "my daughter", "my kid", "my child", "years old",
+            "tell him", "tell her", "tell a story", "tell me a story", "a joke",
+            "roleplay", "pretend", "let's play", "lets play",
         ]
         if any(c in t for c in analysis_cues):
             return False

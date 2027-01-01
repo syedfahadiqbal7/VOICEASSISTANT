@@ -613,6 +613,10 @@ class AgenticVoiceAssistant(ctk.CTk):
         self.text_input.grid(row=0, column=0, sticky="nsew", padx=(12, 8), pady=10)
         self.text_input.bind("<Control-Return>", lambda e: self._send_text())
         self.text_input.bind("<KeyRelease>", self._autosize_input)
+        try:
+            self.text_input._textbox.bind("<KeyRelease>", self._autosize_input, add=True)
+        except Exception:
+            pass
         icons = ctk.CTkFrame(self.input_frame, fg_color="transparent")
         icons.grid(row=0, column=1, padx=(0, 4), sticky="n", pady=8)
         self.attach_btn = ctk.CTkButton(icons, text="📎", width=30, height=30, fg_color="transparent", hover_color=UI_HOVER, text_color=UI_MUTED, command=self._attach_file)
@@ -631,15 +635,16 @@ class AgenticVoiceAssistant(ctk.CTk):
     def _autosize_input(self, event=None):
         """Grow the message box to fit its text (up to ~20 lines), then scroll."""
         try:
-            tb = self.text_input._textbox  # underlying tk.Text
-            info = tb.count("1.0", "end-1c", "displaylines")
-            lines = info[0] if info else 1
+            logical = int(self.text_input.index("end-1c").split(".")[0])
         except Exception:
-            try:
-                lines = int(self.text_input.index("end-1c").split(".")[0])
-            except Exception:
-                lines = 1
-        lines = max(1, min(int(lines), self._input_max_lines))
+            logical = 1
+        wrapped = 0
+        try:
+            info = self.text_input._textbox.count("1.0", "end-1c", "displaylines")
+            wrapped = info[0] if info else 0
+        except Exception:
+            wrapped = 0
+        lines = min(max(1, logical, wrapped), self._input_max_lines)
         new_h = self._input_min_h if lines <= 1 else lines * self._input_line_px + 18
         new_h = max(self._input_min_h,
                     min(int(new_h), self._input_max_lines * self._input_line_px + 18))
