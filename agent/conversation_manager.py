@@ -1056,9 +1056,18 @@ class ConversationManager:
         ]
         if any(c in t for c in analysis_cues):
             return False
+        # "play <title> song/music/video on youtube/spotify" is a real media action
+        # even when a title sits between "play" and the media word (so the fixed
+        # "play song" phrases below would miss it). Roleplay was already excluded.
+        if "play" in t and any(w in t for w in (
+            "song", "music", "video", "youtube", "spotify", "gaana", "gana",
+            "track", "playlist",
+        )):
+            return True
         action_cues = [
             "create", "write", "open", "install", "delete", "copy", "move",
             "play music", "play song", "play video", "play a song", "play the",
+            "youtube", "spotify",
             "run", "start", "stop", "execute", "screenshot", "click", "type",
             "search", "download", "kill", "folder", "file", "command", "powershell",
             "docker", "git", "email", "schedule", "read document", "read my",
