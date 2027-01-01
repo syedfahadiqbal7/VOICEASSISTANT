@@ -24,8 +24,10 @@ import hashlib
 import ipaddress
 import logging
 import os
+import stat
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -141,12 +143,63 @@ def _load_existing(cert_path: Path, key_path: Path):
         return None
 
 
+def _clear_readonly(path: Path) -> None:
+    """Best-effort: clear the read-only bit so the file can be overwritten."""
+    try:
+        if path.exists():
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
+
+
 def _atomic_write(path: Path, data: bytes, *, secret: bool) -> None:
+    """Write ``data`` to ``path`` atomically, healing read-only leftovers.
+
+    A TLS folder copied from another machine (or a crashed run) can leave the
+    target key/cert — or a stale ``.tmp`` — read-only or owned by another user,
+    which makes ``write_bytes``/``os.replace`` fail with WinError 5 / errno 13.
+    Clear the read-only bit and retry a few times (transient AV/EDR locks), then
+    raise an actionable error instead of an opaque PermissionError.
+    """
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_bytes(data)
+    _clear_readonly(tmp)
+    try:
+        tmp.write_bytes(data)
+    except PermissionError as exc:
+        raise PermissionError(
+            f"Cannot write TLS material in '{path.parent}'. Close any other running "
+            f"VoiceAssistant instance, then delete the '{path.parent}' folder so it can "
+            f"be regenerated, and try Pair Mobile again. ({exc})"
+        ) from exc
     if secret:
         _restrict_key_acl(tmp)
-    os.replace(tmp, path)
+
+    _clear_readonly(path)
+    last_error: Exception | None = None
+    for _ in range(5):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError as exc:
+            last_error = exc
+            time.sleep(0.25)
+            _clear_readonly(path)
+
+    # Final fallback: drop the (read-only) target, then move the new file in.
+    try:
+        if path.exists():
+            os.chmod(path, stat.S_IWRITE)
+            path.unlink()
+        os.replace(tmp, path)
+        return
+    except OSError as exc:
+        last_error = exc
+
+    raise PermissionError(
+        f"Cannot replace '{path}' — it is locked or owned by another user. Close any "
+        f"other running VoiceAssistant instance, then delete the '{path.parent}' folder "
+        f"and try Pair Mobile again. ({last_error})"
+    ) from last_error
 
 
 def _restrict_key_acl(path: Path) -> None:
