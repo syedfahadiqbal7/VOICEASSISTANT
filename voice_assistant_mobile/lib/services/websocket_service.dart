@@ -535,11 +535,11 @@ class WebSocketService extends ChangeNotifier {
     Uri endpoint,
     Map<String, dynamic> payload,
   ) async {
-    final request = await client.postUrl(endpoint).timeout(const Duration(seconds: 5));
+    final request = await client.postUrl(endpoint).timeout(const Duration(seconds: 12));
     request.followRedirects = false;
     request.headers.contentType = ContentType.json;
     request.add(utf8.encode(jsonEncode(payload)));
-    final response = await request.close().timeout(const Duration(seconds: 5));
+    final response = await request.close().timeout(const Duration(seconds: 12));
     final bytes = await response.fold<List<int>>(<int>[], (buffer, chunk) {
       if (buffer.length + chunk.length > 16384) {
         throw const FormatException("Pairing server response is too large");
@@ -781,7 +781,7 @@ class WebSocketService extends ChangeNotifier {
     _pinnedTlsFingerprint = certFingerprint;
 
     final client = _buildPinnedHttpClient(
-      connectionTimeout: const Duration(seconds: 5),
+      connectionTimeout: const Duration(seconds: 12),
     );
     isPairing = true;
     statusMessage = "Requesting desktop approval...";

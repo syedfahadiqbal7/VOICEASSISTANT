@@ -56,7 +56,7 @@ def _add_args(port: int) -> list[str]:
         "advfirewall", "firewall", "add", "rule",
         f"name={_rule_name(port)}",
         "dir=in", "action=allow", "protocol=TCP",
-        f"localport={port}", "profile=private", "remoteip=LocalSubnet",
+        f"localport={port}", "profile=any", "remoteip=LocalSubnet",
     ]
 
 
