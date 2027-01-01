@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart'
+    show WidgetsBinding, WidgetsBindingObserver, AppLifecycleState;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -17,7 +19,23 @@ import 'remote_signaling_service.dart';
 import 'mobile_webrtc_peer.dart';
 import 'mobile_webrtc_session.dart';
 
-class WebSocketService extends ChangeNotifier {
+class WebSocketService extends ChangeNotifier with WidgetsBindingObserver {
+  WebSocketService() {
+    // Reconnect promptly when the app returns to the foreground. Phones suspend
+    // network sockets in the background, so the live socket is usually dead by
+    // the time the user reopens the app; watching the lifecycle lets us re-dial
+    // immediately instead of waiting out a backoff that was frozen meanwhile.
+    try {
+      WidgetsBinding.instance.addObserver(this);
+    } catch (_) {
+      // No binding (e.g. a pure-Dart unit test) — lifecycle reconnect is optional.
+    }
+  }
+
+  /// When the last message from the desktop arrived. Lets [_onAppResumed] tell a
+  /// healthy connection from a half-open one after a background nap.
+  DateTime _lastInboundAt = DateTime.now();
+
   WebSocketChannel? _channel;
   StreamSubscription? _sub;
   StreamSubscription<Map<String, dynamic>>? _webrtcResponseSub;
@@ -1148,6 +1166,56 @@ class WebSocketService extends ChangeNotifier {
     if (retry) _scheduleReconnect();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _onAppResumed();
+    }
+  }
+
+  /// The app just came back to the foreground. A backgrounded phone suspends the
+  /// socket, so it is usually silently dead here. Re-dial right away instead of
+  /// waiting out the (frozen) backoff, and probe a seemingly-live socket in case
+  /// it is half-open.
+  void _onAppResumed() {
+    if (_manualDisconnect || _lastHost == null) return;
+    if (_webrtcSession != null) return; // the WebRTC path manages its own revival
+    _reconnectAttempts = 0;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    if (isConnecting) return;
+    if (!isConnected) {
+      _connectInternal();
+      return;
+    }
+    // "Connected", but possibly half-open after the nap. If we have heard nothing
+    // for a while, re-dial from scratch; otherwise nudge it with a cheap ping.
+    final quietSeconds = DateTime.now().difference(_lastInboundAt).inSeconds;
+    if (quietSeconds > 25) {
+      _forceReconnect();
+    } else {
+      _sendRaw({"type": "ping"});
+    }
+  }
+
+  /// Tear down a (likely dead) socket and dial again immediately.
+  void _forceReconnect() {
+    ++_connectionGeneration; // invalidate the old stream's callbacks
+    _connectTimeout?.cancel();
+    _connectTimeout = null;
+    try {
+      _sub?.cancel();
+    } catch (_) {}
+    _sub = null;
+    final old = _channel;
+    _channel = null;
+    try {
+      old?.sink.close();
+    } catch (_) {}
+    isConnected = false;
+    _connectInternal();
+  }
+
   void _scheduleReconnect() {
     if (_manualDisconnect || _lastHost == null || _reconnectTimer != null) return;
     const delays = [1, 2, 4, 8, 16, 30];
@@ -1380,6 +1448,7 @@ class WebSocketService extends ChangeNotifier {
   void _handleMessage(dynamic raw) {
     try {
       final data = jsonDecode(raw);
+      _lastInboundAt = DateTime.now(); // liveness marker for foreground reconnect
       if (data is! Map) return;
       final type = data["type"];
 
@@ -1520,6 +1589,9 @@ class WebSocketService extends ChangeNotifier {
   @override
   void dispose() {
     _manualDisconnect = true;
+    try {
+      WidgetsBinding.instance.removeObserver(this);
+    } catch (_) {}
     unawaited(_closeRemoteTransport());
     _reconnectTimer?.cancel();
     _connectTimeout?.cancel();
