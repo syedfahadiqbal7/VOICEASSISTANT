@@ -184,14 +184,18 @@ def _atomic_write(path: Path, data: bytes, *, secret: bool) -> None:
             f"it — add '{app_root}' as a folder exclusion in your antivirus (or Windows "
             f"Security), then try Pair Mobile again. ({exc})"
         ) from exc
-    if secret:
-        _restrict_key_acl(tmp)
+    # NOTE: do not tighten the .tmp's ACL here. Running icacls /inheritance:r on
+    # the temp before the rename can strip the permissions os.replace needs and
+    # leave the file un-renamable/un-deletable. Restrict the FINAL file instead,
+    # once it is in place.
 
     last_error: Exception | None = None
     for attempt in range(6):
         try:
             _clear_readonly(path)
             os.replace(tmp, path)
+            if secret:
+                _restrict_key_acl(path)
             return
         except PermissionError as exc:
             last_error = exc
