@@ -153,52 +153,73 @@ def _clear_readonly(path: Path) -> None:
 
 
 def _atomic_write(path: Path, data: bytes, *, secret: bool) -> None:
-    """Write ``data`` to ``path`` atomically, healing read-only leftovers.
+    """Write ``data`` to ``path`` as atomically as the environment allows.
 
-    A TLS folder copied from another machine (or a crashed run) can leave the
-    target key/cert — or a stale ``.tmp`` — read-only or owned by another user,
-    which makes ``write_bytes``/``os.replace`` fail with WinError 5 / errno 13.
-    Clear the read-only bit and retry a few times (transient AV/EDR locks), then
-    raise an actionable error instead of an opaque PermissionError.
+    Real-time antivirus/EDR on some machines briefly locks a freshly written
+    private-key file. With a fixed ``.tmp`` name that makes ``os.replace`` fail
+    and leaves the locked ``.tmp`` behind, which then blocks every later write
+    (WinError 5 / errno 13 — the "Could not start mobile pairing" loop). So:
+      * use a unique temp name per call (a stuck temp never blocks a retry),
+      * clean orphaned temps from earlier blocked runs,
+      * clear read-only bits (copied-from-another-PC case) and retry the rename
+        for transient scan-locks,
+      * fall back to a direct (non-atomic) write,
+      * else raise an actionable error pointing at an antivirus exclusion.
     """
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    _clear_readonly(tmp)
+    app_root = path.parent.parent.parent  # .../history/tls/<file> -> app root
+    # Remove orphaned temp files left by earlier blocked runs (best effort).
+    for orphan in path.parent.glob(path.name + "*.tmp"):
+        try:
+            _clear_readonly(orphan)
+            orphan.unlink()
+        except OSError:
+            pass
+
+    tmp = path.with_suffix(path.suffix + f".{os.getpid()}.{int(time.time() * 1000) % 1000000}.tmp")
     try:
         tmp.write_bytes(data)
     except PermissionError as exc:
         raise PermissionError(
-            f"Cannot write TLS material in '{path.parent}'. Close any other running "
-            f"VoiceAssistant instance, then delete the '{path.parent}' folder so it can "
-            f"be regenerated, and try Pair Mobile again. ({exc})"
+            f"Cannot write TLS material in '{path.parent}'. Antivirus/EDR may be locking "
+            f"it — add '{app_root}' as a folder exclusion in your antivirus (or Windows "
+            f"Security), then try Pair Mobile again. ({exc})"
         ) from exc
     if secret:
         _restrict_key_acl(tmp)
 
-    _clear_readonly(path)
     last_error: Exception | None = None
-    for _ in range(5):
+    for attempt in range(6):
         try:
+            _clear_readonly(path)
             os.replace(tmp, path)
             return
         except PermissionError as exc:
             last_error = exc
-            time.sleep(0.25)
-            _clear_readonly(path)
+            time.sleep(0.3 * (attempt + 1))
 
-    # Final fallback: drop the (read-only) target, then move the new file in.
+    # Fallback: write straight to the final path when a scan-locked temp cannot
+    # be renamed. Still atomic enough for a regenerable self-signed cert.
     try:
-        if path.exists():
-            os.chmod(path, stat.S_IWRITE)
-            path.unlink()
-        os.replace(tmp, path)
+        _clear_readonly(path)
+        path.write_bytes(data)
+        if secret:
+            _restrict_key_acl(path)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
         return
-    except OSError as exc:
+    except PermissionError as exc:
         last_error = exc
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
 
     raise PermissionError(
-        f"Cannot replace '{path}' — it is locked or owned by another user. Close any "
-        f"other running VoiceAssistant instance, then delete the '{path.parent}' folder "
-        f"and try Pair Mobile again. ({last_error})"
+        f"Cannot write '{path}' — antivirus/EDR appears to be locking the TLS key files. "
+        f"Add '{app_root}' as a folder exclusion in your antivirus (or Windows Security), "
+        f"then try Pair Mobile again. ({last_error})"
     ) from last_error
 
 
