@@ -406,6 +406,13 @@ class OutcomeCompiler:
                 r"(?:youtube\s+|yt\s+)?play\s+",
                 "", g, flags=re.I,
             )
+            # Drop a leading filler like "a song", "me a song", "the video",
+            # "some music" (article + media noun together, so an artist name such
+            # as "The Weeknd" is never mis-stripped).
+            q = re.sub(
+                r"^(?:me\s+)?(?:a|an|the|some)\s+(?:song|songs|video|videos|music|track|playlist|gaana|gana)\s+",
+                "", q, flags=re.I,
+            )
             # Drop a trailing platform qualifier ("... on youtube", "... on spotify").
             q = re.sub(r"\b(?:on\s+)?(?:youtube|spotify|yt)\b.*$", "", q, flags=re.I)
             q = q.strip(" .,-\t")
