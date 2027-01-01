@@ -89,20 +89,31 @@ if errorlevel 1 (
 )
 
 REM --- 5. Virtual environment -------------------------------------------------
+REM  Use explicit "does python.exe exist" checks instead of errorlevel: inside a
+REM  parenthesized block batch expands %errorlevel% at parse time, so the nested
+REM  errorlevel checks did not re-evaluate and the fallback/failure path misfired.
+if exist ".venv\Scripts\python.exe" goto :venv_exists
+
+echo [*] Creating virtual environment (.venv) ...
+py -3.11 -m venv .venv
+
 if not exist ".venv\Scripts\python.exe" (
-  echo [*] Creating virtual environment (.venv) ...
-  py -3.11 -m venv .venv
-  if errorlevel 1 (
+    echo [!] py -3.11 launcher unavailable - trying 'python' on PATH ...
     python -m venv .venv
-    if errorlevel 1 (
-      echo [X] Failed to create the virtual environment.
-      goto :fail
-    )
-  )
-) else (
-  echo [ok] Virtual environment already exists.
 )
 
+if not exist ".venv\Scripts\python.exe" (
+    echo [X] Failed to create the virtual environment.
+    goto :fail
+)
+
+echo [ok] Virtual environment created.
+goto :venv_done
+
+:venv_exists
+echo [ok] Virtual environment already exists.
+
+:venv_done
 set "VENV_PY=.venv\Scripts\python.exe"
 
 REM --- 6. Dependencies --------------------------------------------------------

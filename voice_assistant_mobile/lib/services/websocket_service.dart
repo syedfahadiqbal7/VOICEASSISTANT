@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -47,6 +48,31 @@ class WebSocketService extends ChangeNotifier {
   String _lastRemoteSessionTicket = "";
   int _lastRemoteSessionExpiresAtMs = 0;
   int _lastPort = 8765;
+  // SHA-256 (hex) of the desktop's self-signed TLS certificate, taken from the
+  // pairing QR. When set, every TLS connection to the desktop must present
+  // exactly this certificate — the phone trusts it without any CA or install.
+  String? _pinnedTlsFingerprint;
+
+  /// True when [cert]'s DER SHA-256 equals [expectedHex] (case-insensitive).
+  static bool _certMatchesFingerprint(X509Certificate cert, String expectedHex) {
+    final actual = sha256.convert(cert.der).toString().toLowerCase();
+    return actual == expectedHex.toLowerCase();
+  }
+
+  /// HttpClient that accepts the desktop's self-signed certificate only when it
+  /// matches the pinned fingerprint. With no pin set it behaves as a normal
+  /// client (CA validation), so CA-trusted / reverse-proxy endpoints still work.
+  HttpClient _buildPinnedHttpClient({Duration? connectionTimeout}) {
+    final client = HttpClient();
+    if (connectionTimeout != null) client.connectionTimeout = connectionTimeout;
+    final pinned = _pinnedTlsFingerprint;
+    if (pinned != null && pinned.isNotEmpty) {
+      client.badCertificateCallback =
+          (X509Certificate cert, String host, int port) =>
+              _certMatchesFingerprint(cert, pinned);
+    }
+    return client;
+  }
 
   bool isConnected = false;
   bool isConnecting = false;
@@ -91,6 +117,8 @@ class WebSocketService extends ChangeNotifier {
       }
       final token = await _secureStorage.read(key: "mobile_token") ?? "";
       final deviceId = await _secureStorage.read(key: "mobile_device_id") ?? "";
+      final tlsFingerprint = await _secureStorage.read(key: "desktop_tls_fingerprint") ?? "";
+      _pinnedTlsFingerprint = tlsFingerprint.isEmpty ? null : tlsFingerprint.toLowerCase();
       final remoteSessionId = await _secureStorage.read(key: "remote_session_id") ?? "";
       final remoteSessionTicket = await _secureStorage.read(key: "remote_session_ticket") ?? "";
       final remoteExpiry = await _secureStorage.read(key: "remote_session_expires_at_ms") ?? "";
@@ -117,6 +145,7 @@ class WebSocketService extends ChangeNotifier {
         "host": host,
         "token": token,
         "device_id": deviceId,
+        "tls_cert_fingerprint": tlsFingerprint,
         "remote_session_id": remoteSessionId,
         "remote_session_ticket": remoteSessionTicket,
         "remote_session_expires_at_ms": remoteExpiry,
@@ -144,6 +173,12 @@ class WebSocketService extends ChangeNotifier {
       await _secureStorage.write(key: "mobile_token", value: _lastToken);
       if (generation != _connectionGeneration || _manualDisconnect) return;
       await _secureStorage.write(key: "mobile_device_id", value: _lastDeviceId);
+      if (generation != _connectionGeneration || _manualDisconnect) return;
+      if (_pinnedTlsFingerprint != null && _pinnedTlsFingerprint!.isNotEmpty) {
+        await _secureStorage.write(key: "desktop_tls_fingerprint", value: _pinnedTlsFingerprint!);
+      } else {
+        await _secureStorage.delete(key: "desktop_tls_fingerprint");
+      }
       if (generation != _connectionGeneration || _manualDisconnect) return;
       if (_lastRemoteSessionId.isNotEmpty && _lastRemoteSessionTicket.isNotEmpty) {
         await _secureStorage.write(key: "remote_session_id", value: _lastRemoteSessionId);
@@ -397,11 +432,13 @@ class WebSocketService extends ChangeNotifier {
     _lastRemoteSessionTicket = "";
     _lastRemoteSessionExpiresAtMs = 0;
     _lastPort = 8765;
+    _pinnedTlsFingerprint = null;
 
     try {
       await _secureStorage.delete(key: "desktop_host");
       await _secureStorage.delete(key: "mobile_token");
       await _secureStorage.delete(key: "mobile_device_id");
+      await _secureStorage.delete(key: "desktop_tls_fingerprint");
       await _secureStorage.delete(key: "remote_session_id");
       await _secureStorage.delete(key: "remote_session_ticket");
       await _secureStorage.delete(key: "remote_session_expires_at_ms");
@@ -729,7 +766,23 @@ class WebSocketService extends ChangeNotifier {
       throw const FormatException("QR pairing code has expired or has an invalid lifetime");
     }
 
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    // Optional desktop self-signed TLS certificate fingerprint. When present the
+    // phone pins exactly this certificate for every desktop TLS connection — no
+    // CA, no manual trust. Absent means a CA-trusted / reverse-proxy endpoint.
+    final certFingerprintRaw = decoded["tls_cert_fingerprint"];
+    String? certFingerprint;
+    if (certFingerprintRaw != null) {
+      if (certFingerprintRaw is! String ||
+          !RegExp(r"^[0-9a-f]{64}$").hasMatch(certFingerprintRaw)) {
+        throw const FormatException("QR certificate fingerprint is invalid");
+      }
+      certFingerprint = certFingerprintRaw;
+    }
+    _pinnedTlsFingerprint = certFingerprint;
+
+    final client = _buildPinnedHttpClient(
+      connectionTimeout: const Duration(seconds: 5),
+    );
     isPairing = true;
     statusMessage = "Requesting desktop approval...";
     statusColor = "#F39C12";
@@ -804,6 +857,11 @@ class WebSocketService extends ChangeNotifier {
           await _secureStorage.write(key: "desktop_identity_id", value: desktopIdentity["identity_id"]!);
           await _secureStorage.write(key: "desktop_identity_public_key", value: desktopIdentity["public_key"]!);
           await _secureStorage.write(key: "desktop_identity_fingerprint", value: desktopIdentity["fingerprint_sha256"]!);
+          if (certFingerprint != null) {
+            await _secureStorage.write(key: "desktop_tls_fingerprint", value: certFingerprint);
+          } else {
+            await _secureStorage.delete(key: "desktop_tls_fingerprint");
+          }
           await _secureStorage.write(key: "auto_connect", value: "false");
           hasSavedConnection = true;
           notifyListeners();
@@ -834,6 +892,7 @@ class WebSocketService extends ChangeNotifier {
             socketEndpoint.toString(),
             deviceId: deviceId,
             token: deviceToken,
+            tlsCertFingerprint: certFingerprint ?? "",
           );
           return;
         }
@@ -870,7 +929,10 @@ class WebSocketService extends ChangeNotifier {
     String remoteSessionId = "",
     String remoteSessionTicket = "",
     int remoteSessionExpiresAtMs = 0,
+    String tlsCertFingerprint = "",
   }) {
+    final trimmedFingerprint = tlsCertFingerprint.trim().toLowerCase();
+    _pinnedTlsFingerprint = trimmedFingerprint.isEmpty ? null : trimmedFingerprint;
     final remoteSession = _webrtcSession;
     _webrtcSession = null;
     unawaited(_webrtcResponseSub?.cancel());
@@ -992,6 +1054,11 @@ class WebSocketService extends ChangeNotifier {
                     : {"x-voiceassistant-token": _lastToken})),
         connectTimeout: const Duration(seconds: 5),
         pingInterval: const Duration(seconds: 20),
+        // Pin the desktop's self-signed certificate (from the pairing QR) on the
+        // wss:// handshake. Harmless for ws:// loopback where TLS is not used.
+        customClient: _buildPinnedHttpClient(
+          connectionTimeout: const Duration(seconds: 5),
+        ),
       );
       _channel = channel;
 

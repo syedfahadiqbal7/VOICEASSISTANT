@@ -29,10 +29,13 @@ from ui.audit_viewer import AuditLogViewer
 from ui.help_window import HelpWindow
 from mobile_api.bridge import bridge
 from mobile_api.server import (
-    start_server, stop_server, pairing_coordinator, mobile_devices,
+    start_server, stop_server, reset_for_restart, pairing_coordinator, mobile_devices,
     _create_remote_session_qr, remote_session_store,
     start_desktop_webrtc_peer, stop_desktop_webrtc_peer,
 )
+from mobile_api import auto_cert as mobile_auto_cert
+from mobile_api import lan_detect as mobile_lan_detect
+from mobile_api import firewall as mobile_firewall
 from ui.scheduler_viewer import open_scheduler_viewer
 from ui.undo_viewer import open_undo_viewer
 from ui.policy_viewer import open_policy_viewer
@@ -272,6 +275,15 @@ class AgenticVoiceAssistant(ctk.CTk):
         bridge.set_clear_gate_callback(self._clear_security_gate_threadsafe)
         import os
         self.mobile_host = os.environ.get("VOICEASSISTANT_MOBILE_HOST", "127.0.0.1").strip() or "127.0.0.1"
+        # One-step QR pairing state. "Advanced mode" = the user pre-configured a
+        # public HTTPS origin (reverse proxy / VPN) themselves; we then respect it
+        # and never auto-manage TLS/binding. Otherwise we take the zero-config path.
+        self._user_public_url = os.environ.get("VOICEASSISTANT_MOBILE_PUBLIC_URL", "").strip()
+        self._auto_pairing = not self._user_public_url
+        # Tracks whether the mobile API has been rebound to the LAN with the
+        # auto-generated TLS certificate for one-step QR pairing.
+        self._lan_pairing_active = self.mobile_host not in ("127.0.0.1", "localhost", "::1")
+        self._lan_pairing_lock = threading.Lock()
 
         self._build_ui()
         self._ui_poll_id = self.after(25, self._drain_ui_queue)
@@ -846,14 +858,21 @@ class AgenticVoiceAssistant(ctk.CTk):
         import os
         from datetime import datetime, timezone
 
-        endpoint = os.environ.get("VOICEASSISTANT_MOBILE_PUBLIC_URL", "").strip()
-        if not endpoint:
-            messagebox.showerror(
-                "Mobile pairing is not configured",
-                "Set VOICEASSISTANT_MOBILE_PUBLIC_URL to the HTTPS address your phone can reach. Use a trusted TLS certificate and a VPN or secure reverse proxy for remote networks.",
-                parent=self,
-            )
-            return
+        cert_fingerprint = None
+        if self._auto_pairing:
+            # Zero-config: auto-detect LAN IP, ensure the self-signed certificate,
+            # rebind the mobile API to the LAN with TLS, and open the firewall.
+            # The phone pins the certificate via the fingerprint placed in the QR,
+            # so the user installs and configures nothing.
+            try:
+                endpoint, cert_fingerprint = self._ensure_lan_pairing_ready()
+            except Exception as error:
+                logger.exception("One-step pairing setup failed", extra={"event": "mobile.auto_pairing_setup_failed"})
+                messagebox.showerror("Could not start mobile pairing", str(error), parent=self)
+                return
+        else:
+            # Advanced: the user configured their own trusted HTTPS origin.
+            endpoint = self._user_public_url
 
         try:
             identity_store = RemoteIdentityStore()
@@ -871,7 +890,8 @@ class AgenticVoiceAssistant(ctk.CTk):
                 desktop_identity = identity_store.bootstrap(confirmed=True)
             import qrcode
             payload = pairing_coordinator.create_session(
-                endpoint, desktop_identity=desktop_identity
+                endpoint, desktop_identity=desktop_identity,
+                tls_cert_fingerprint=cert_fingerprint,
             )
             qr_bitmap = qrcode.make(json.dumps(payload, separators=(",", ":"))).get_image()
         except Exception as error:
@@ -1518,6 +1538,71 @@ class AgenticVoiceAssistant(ctk.CTk):
             chooser, text="Generate remote QR", command=create_qr,
             fg_color="#1F618D", hover_color="#154360", width=220,
         ).pack(padx=20, pady=(10, 18))
+
+    def _ensure_lan_pairing_ready(self):
+        """Make the mobile API reachable for one-step QR pairing.
+
+        Detects the LAN IP, ensures the self-signed auto certificate, rebinds the
+        mobile API to 0.0.0.0 with TLS (once), opens the firewall best-effort, and
+        returns ``(endpoint_url, cert_fingerprint)`` for the QR. Raises
+        ``RuntimeError`` with a user-friendly message when no network is present.
+        """
+        import os
+
+        primary = mobile_lan_detect.primary_lan_ipv4()
+        if not primary:
+            raise RuntimeError(
+                "No Wi-Fi or LAN connection was detected. Connect this PC to the "
+                "same Wi-Fi network as your phone, then try Pair Mobile again."
+            )
+        all_ips = mobile_lan_detect.all_lan_ipv4() or [primary]
+        cert = mobile_auto_cert.ensure_auto_cert(all_ips)
+        port = 8765
+        endpoint = f"https://{primary}:{port}"
+
+        with self._lan_pairing_lock:
+            # These env vars configure the (re)started uvicorn listener: serve the
+            # auto certificate, advertise the LAN HTTPS origin, and bind the LAN.
+            os.environ["VOICEASSISTANT_TLS_CERTFILE"] = str(cert.cert_path)
+            os.environ["VOICEASSISTANT_TLS_KEYFILE"] = str(cert.key_path)
+            os.environ["VOICEASSISTANT_MOBILE_PUBLIC_URL"] = endpoint
+            os.environ["VOICEASSISTANT_MOBILE_HOST"] = "0.0.0.0"
+            if not self._lan_pairing_active:
+                self._restart_mobile_server_lan()
+                self._lan_pairing_active = True
+
+        # Best-effort inbound firewall rule; may show one UAC prompt.
+        try:
+            status = mobile_firewall.ensure_firewall_rule(port)
+            if status == mobile_firewall.NEEDS_ELEVATION:
+                self.update_transcript(
+                    "[Mobile] Could not add the firewall rule automatically. If your "
+                    "phone cannot connect, allow 'VoiceAssistant' on a Private network "
+                    "in Windows Defender Firewall and scan again."
+                )
+        except Exception:
+            logger.exception("Firewall rule setup failed", extra={"event": "mobile.firewall_setup_failed"})
+
+        return endpoint, cert.fingerprint_sha256
+
+    def _restart_mobile_server_lan(self):
+        """Stop the loopback mobile server and restart it bound to 0.0.0.0 + TLS."""
+        old = getattr(self, "_mobile_server_thread", None)
+        try:
+            stop_server()
+        except Exception:
+            logger.exception("Mobile API stop signal failed during LAN rebind", extra={"event": "mobile.lan_rebind_stop_failed"})
+        if old and old.is_alive():
+            old.join(timeout=6)
+        reset_for_restart()
+        self.mobile_host = "0.0.0.0"
+        new_thread = threading.Thread(
+            target=self._run_mobile_server, name="VoiceAssistantMobileAPI", daemon=True
+        )
+        self._mobile_server_thread = new_thread
+        new_thread.start()
+        # Give uvicorn a short moment to bind the LAN socket before the QR shows.
+        time.sleep(1.3)
 
     def _run_mobile_server(self):
         try:

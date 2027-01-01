@@ -813,27 +813,58 @@ def stop_server() -> bool:
         return False
 
 
+def _non_loopback_bind_refused(host: str, token: str, tls_configured: bool) -> bool:
+    """Whether a LAN bind must be refused for lack of any authentication path.
+
+    Loopback binds are always allowed. A non-loopback bind is refused only when
+    there is no enrolled device, no >=32-char shared token, AND no TLS. When TLS
+    is served (the desktop's auto self-signed certificate for QR pairing, or an
+    operator certificate) the bind is permitted because the /ws endpoint still
+    rejects every unauthenticated non-loopback client (see _mobile_principal).
+    """
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return False
+    return not mobile_devices.is_configured() and len(token) < 32 and not tls_configured
+
+
+def reset_for_restart() -> None:
+    """Clear the one-shot shutdown latch so the server may be started again.
+
+    Only call this after the previous server thread has fully stopped (joined).
+    Used to rebind the mobile API from loopback to the LAN with TLS when the user
+    starts QR pairing, without tearing down the whole desktop process.
+    """
+    with _server_lock:
+        global _active_server, _active_server_loop
+        _active_server = None
+        _active_server_loop = None
+    _server_stop_requested.clear()
+
+
 def start_server(host: str = "127.0.0.1", port: int = 8765):
     if _server_stop_requested.is_set():
         logger.info("Mobile API startup skipped because shutdown was already requested", extra={"event": "mobile.startup_cancelled"})
         return
     token = _expected_mobile_token()
     _max_mobile_connections()  # Fail fast on invalid connection-cap configuration.
-    if (
-        host not in ("127.0.0.1", "localhost", "::1")
-        and not mobile_devices.is_configured()
-        and len(token) < 32
-    ):
+    # Validate TLS up front. When the desktop serves TLS — its own auto-generated
+    # self-signed certificate for one-step QR pairing, or an operator-provided
+    # certificate — a non-loopback bind is safe without a shared token, because
+    # the /ws endpoint still rejects every unauthenticated non-loopback client
+    # (see _mobile_principal: the free principal is granted only for a loopback
+    # VOICEASSISTANT_MOBILE_HOST). Pairing issues per-device credentials.
+    tls_options = _tls_options_from_env()
+    if _non_loopback_bind_refused(host, token, bool(tls_options)):
         raise RuntimeError(
-            "Remote mobile access refused: enroll at least one device with "
-            "mobile_device_cli.py or configure VOICEASSISTANT_MOBILE_TOKEN "
+            "Remote mobile access refused: serve TLS (the desktop does this "
+            "automatically during QR pairing), enroll a device with "
+            "mobile_device_cli.py, or configure VOICEASSISTANT_MOBILE_TOKEN "
             "with a random secret of at least 32 characters."
         )
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     bridge.set_event_loop(loop)
 
-    tls_options = _tls_options_from_env()
     trusted_proxy_ips = _trusted_proxy_ips_from_env()
     config = uvicorn.Config(
         app,

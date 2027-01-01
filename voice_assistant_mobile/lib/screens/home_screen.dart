@@ -22,6 +22,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String _remoteSessionId = "";
   String _remoteSessionTicket = "";
   int _remoteSessionExpiresAtMs = 0;
+  String _tlsCertFingerprint = "";
   final SpeechService _speech = SpeechService();
   final ScrollController _scrollController = ScrollController();
 
@@ -45,6 +46,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _remoteSessionTicket = saved["remote_session_ticket"] ?? "";
     _remoteSessionExpiresAtMs =
         int.tryParse(saved["remote_session_expires_at_ms"] ?? "") ?? 0;
+    _tlsCertFingerprint = saved["tls_cert_fingerprint"] ?? "";
     if (saved["auto_connect"] == "true" && _hostController.text.isNotEmpty) {
       await _connectToDesktop(ws);
     }
@@ -94,6 +96,7 @@ class _HomeScreenState extends State<HomeScreen> {
       remoteSessionId: _remoteSessionId,
       remoteSessionTicket: _remoteSessionTicket,
       remoteSessionExpiresAtMs: _remoteSessionExpiresAtMs,
+      tlsCertFingerprint: _tlsCertFingerprint,
     );
   }
 
