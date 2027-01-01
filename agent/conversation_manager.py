@@ -1044,7 +1044,8 @@ class ConversationManager:
         if any(c in t for c in analysis_cues):
             return False
         action_cues = [
-            "create", "write", "open", "play", "install", "delete", "copy", "move",
+            "create", "write", "open", "install", "delete", "copy", "move",
+            "play music", "play song", "play video", "play a song", "play the",
             "run", "start", "stop", "execute", "screenshot", "click", "type",
             "search", "download", "kill", "folder", "file", "command", "powershell",
             "docker", "git", "email", "schedule", "read document", "read my",

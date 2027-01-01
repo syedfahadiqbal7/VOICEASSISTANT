@@ -603,14 +603,18 @@ class AgenticVoiceAssistant(ctk.CTk):
         self.input_frame = ctk.CTkFrame(content, fg_color=UI_PANEL, corner_radius=12)
         self.input_frame.grid(row=4, column=0, padx=16, pady=(4, 0), sticky="ew")
         self.input_frame.grid_columnconfigure(0, weight=1)
+        self._input_min_h = 46
+        self._input_line_px = 21
+        self._input_max_lines = 20
         self.text_input = ctk.CTkTextbox(
-            self.input_frame, height=46, wrap="word", font=ctk.CTkFont(size=13),
+            self.input_frame, height=self._input_min_h, wrap="word", font=ctk.CTkFont(size=13),
             fg_color="#0A1017", text_color=UI_TEXT, corner_radius=10,
         )
-        self.text_input.grid(row=0, column=0, sticky="ew", padx=(12, 8), pady=10)
+        self.text_input.grid(row=0, column=0, sticky="nsew", padx=(12, 8), pady=10)
         self.text_input.bind("<Control-Return>", lambda e: self._send_text())
+        self.text_input.bind("<KeyRelease>", self._autosize_input)
         icons = ctk.CTkFrame(self.input_frame, fg_color="transparent")
-        icons.grid(row=0, column=1, padx=(0, 4))
+        icons.grid(row=0, column=1, padx=(0, 4), sticky="n", pady=8)
         self.attach_btn = ctk.CTkButton(icons, text="📎", width=30, height=30, fg_color="transparent", hover_color=UI_HOVER, text_color=UI_MUTED, command=self._attach_file)
         self.attach_btn.pack(side="left", padx=1)
         self.mic_btn = ctk.CTkButton(icons, text="🎙", width=30, height=30, fg_color="transparent", hover_color=UI_HOVER, text_color=UI_MUTED, command=self.toggle_assistant)
@@ -622,7 +626,28 @@ class AgenticVoiceAssistant(ctk.CTk):
             fg_color="#3B82F6", hover_color="#2563EB", text_color="#FFFFFF",
             font=ctk.CTkFont(size=14, weight="bold"), command=self._send_text,
         )
-        self.send_btn.grid(row=0, column=2, sticky="ns", padx=(0, 12), pady=10)
+        self.send_btn.grid(row=0, column=2, sticky="n", padx=(0, 12), pady=10)
+
+    def _autosize_input(self, event=None):
+        """Grow the message box to fit its text (up to ~20 lines), then scroll."""
+        try:
+            tb = self.text_input._textbox  # underlying tk.Text
+            info = tb.count("1.0", "end-1c", "displaylines")
+            lines = info[0] if info else 1
+        except Exception:
+            try:
+                lines = int(self.text_input.index("end-1c").split(".")[0])
+            except Exception:
+                lines = 1
+        lines = max(1, min(int(lines), self._input_max_lines))
+        new_h = self._input_min_h if lines <= 1 else lines * self._input_line_px + 18
+        new_h = max(self._input_min_h,
+                    min(int(new_h), self._input_max_lines * self._input_line_px + 18))
+        try:
+            if abs(int(float(self.text_input.cget("height"))) - new_h) >= 2:
+                self.text_input.configure(height=new_h)
+        except Exception:
+            pass
 
     def _attach_file(self):
         try:
@@ -2198,6 +2223,7 @@ class AgenticVoiceAssistant(ctk.CTk):
             self.text_input.delete("1.0", "end")
             self.text_input.insert("1.0", text)
             self.text_input.focus_set()
+            self._autosize_input()
             self.update_status("Command ready in message box — edit, then press Send", "#1ABC9C")
         except Exception as error:
             self.update_transcript(f"[Career] Fill error: {error}")
@@ -2324,6 +2350,7 @@ class AgenticVoiceAssistant(ctk.CTk):
             self.text_input.delete("1.0", "end")
             self.text_input.insert("1.0", prompt)
             self.text_input.focus_set()
+            self._autosize_input()
             self.update_status("Schedule command ready in message box — press Send", "#1ABC9C")
         except Exception as e:
             self.update_transcript(f"[Scheduler] Fill error: {e}")
@@ -2411,6 +2438,7 @@ class AgenticVoiceAssistant(ctk.CTk):
         if not text:
             return
         self.text_input.delete("1.0", "end")
+        self._autosize_input()
         threading.Thread(
             target=self.conversation.process_user_input, args=(text,), daemon=True
         ).start()
