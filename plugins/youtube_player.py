@@ -158,6 +158,52 @@ class YouTubePlayerTool(BaseTool):
             )
         return results
 
+    def _search_with_http(self, query: str, max_results: int = 10) -> List[Dict[str, str]]:
+        """Resolve the top video IDs without yt-dlp by reading YouTube's search
+        results page and pulling the embedded "videoId" values. Lets us open the
+        real watch page (which auto-plays) instead of only the search page.
+        Uses stdlib urllib only; the plugin already declares network:read.
+        """
+        import urllib.request
+
+        url = self._search_url(query) + "&hl=en&gl=US"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+                ),
+                "Accept-Language": "en-US,en;q=0.9",
+                # Skip the EU consent interstitial so ytInitialData is in the page.
+                "Cookie": "CONSENT=YES+1; PREF=hl=en",
+            },
+        )
+        results: List[Dict[str, str]] = []
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                html = resp.read().decode("utf-8", errors="ignore")
+        except Exception:
+            return results
+
+        seen = set()
+        for m in re.finditer(r'"videoId":"([A-Za-z0-9_-]{11})"', html):
+            vid = m.group(1)
+            if vid in seen:
+                continue
+            seen.add(vid)
+            results.append(
+                {
+                    "id": vid,
+                    "title": "YouTube result",
+                    "url": f"https://www.youtube.com/watch?v={vid}",
+                    "channel": "",
+                }
+            )
+            if len(results) >= max_results:
+                break
+        return results
+
     def _search_url(self, query: str) -> str:
         return f"https://www.youtube.com/results?search_query={quote_plus(query)}"
 
@@ -199,29 +245,25 @@ class YouTubePlayerTool(BaseTool):
                     "is_error": False,
                 }
 
-            # --- play (pro path) ---
-            if not self._has_ytdlp():
-                # Graceful fallback
-                url = self._search_url(query)
-                self._open(url)
-                return {
-                    "content": (
-                        f"yt-dlp not installed — opened search page instead.\n"
-                        f"Query: {query}\n"
-                        f"URL: {url}\n\n"
-                        f"For auto-play install: pip install yt-dlp"
-                    ),
-                    "is_error": False,
-                }
-
-            results = self._search_with_ytdlp(query, max_results=max(index, 5))
+            # --- play ---
+            # Prefer yt-dlp (gives titles); otherwise resolve the video ID over
+            # HTTP so we can still open the real watch page and auto-play. Only if
+            # both yield nothing do we fall back to the plain search page.
+            results: List[Dict[str, str]] = []
+            if self._has_ytdlp():
+                try:
+                    results = self._search_with_ytdlp(query, max_results=max(index, 5))
+                except Exception:
+                    results = []
+            if not results:
+                results = self._search_with_http(query, max_results=max(index, 5))
             if not results:
                 url = self._search_url(query)
                 self._open(url)
                 return {
                     "content": (
-                        f"No results from yt-dlp for '{query}'. "
-                        f"Opened search page instead.\n{url}"
+                        f"Could not resolve a video for '{query}' (no network or "
+                        f"no match). Opened the search page instead.\n{url}"
                     ),
                     "is_error": False,
                 }

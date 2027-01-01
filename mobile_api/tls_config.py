@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import ssl
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -81,12 +82,34 @@ def validate_tls_certificate(
     if isinstance(warning_days, bool) or not isinstance(warning_days, int) or not 1 <= warning_days <= 365:
         raise TLSCertificateError("TLS warning_days must be between 1 and 365")
 
-    try:
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
-    except (OSError, ssl.SSLError, ValueError) as error:
-        raise TLSCertificateError("TLS certificate and private key could not be loaded as a matching pair") from error
+    # load_cert_chain can fail for two very different reasons: a real key/cert
+    # mismatch or bad format (ssl.SSLError / ValueError — not retryable), or the
+    # key file being momentarily unreadable because real-time antivirus/EDR locks
+    # a freshly written private key (OSError / PermissionError — retryable). We
+    # retry the read a few times and, on failure, report which kind it was so the
+    # cause is obvious in the logs instead of a misleading "not a matching pair".
+    read_error: OSError | None = None
+    for attempt in range(6):
+        try:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+            read_error = None
+            break
+        except (ssl.SSLError, ValueError) as error:
+            raise TLSCertificateError(
+                f"TLS certificate and private key are not a matching pair "
+                f"({type(error).__name__}: {error})"
+            ) from error
+        except OSError as error:
+            read_error = error
+            time.sleep(0.4 * (attempt + 1))
+    if read_error is not None:
+        raise TLSCertificateError(
+            "TLS key/cert file could not be read — antivirus/EDR is likely locking it; "
+            f"add this app's folder as an antivirus exclusion. "
+            f"({type(read_error).__name__}: {read_error})"
+        ) from read_error
 
     hostname = None
     if public_url:

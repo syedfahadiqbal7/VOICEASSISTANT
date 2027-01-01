@@ -41,6 +41,7 @@ dependencies:
   provider: ^6.1.1
   flutter_secure_storage: ^9.2.4
   cryptography: ^2.9.0
+  crypto: ^3.0.0
   intl: ^0.20.3
   mobile_scanner: ^7.5.0
   flutter_appauth: ^9.0.1

@@ -1,12 +1,16 @@
 # agent/tool_registry.py
 import json
+import logging
 import os
 import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Dict, List, Any
+
+logger = logging.getLogger(__name__)
 
 from tools.base import BaseTool
 from tools.file_writer import FileWriterTool
@@ -397,8 +401,26 @@ class ToolRegistry:
     def execute(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
         tool = self.get(name)
         if not tool:
+            logger.warning("Tool call rejected: unknown tool %r", name, extra={"event": "tool.unknown"})
             return {"content": f"Unknown tool: {name}", "is_error": True}
-        return tool.execute(**arguments)
+        arg_keys = sorted(arguments.keys()) if isinstance(arguments, dict) else []
+        logger.info(
+            "Tool call: %s keys=%s args=%s", name, arg_keys, repr(arguments)[:300],
+            extra={"event": "tool.call"},
+        )
+        started = time.monotonic()
+        try:
+            result = tool.execute(**arguments)
+        except Exception:
+            logger.exception("Tool raised: %s", name, extra={"event": "tool.exception"})
+            raise
+        duration_ms = int((time.monotonic() - started) * 1000)
+        is_error = bool(result.get("is_error")) if isinstance(result, dict) else False
+        logger.info(
+            "Tool done: %s error=%s duration_ms=%s", name, is_error, duration_ms,
+            extra={"event": "tool.done"},
+        )
+        return result
 
     def get_all_help(self) -> List[Dict[str, str]]:
         """Return help information of all registered tools."""

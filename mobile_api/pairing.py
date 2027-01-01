@@ -90,6 +90,16 @@ class PairingCoordinator:
                 self._discard_session(key, item)
 
     @staticmethod
+    def _validate_cert_fingerprint(value: Any) -> str:
+        """A lowercase hex SHA-256 (64 chars) that the phone pins the TLS cert to."""
+        if not isinstance(value, str):
+            raise PairingError("TLS certificate fingerprint must be a hex string")
+        text = value.strip().lower()
+        if len(text) != 64 or any(ch not in "0123456789abcdef" for ch in text):
+            raise PairingError("TLS certificate fingerprint must be 64 hex characters (SHA-256)")
+        return text
+
+    @staticmethod
     def _validate_public_key(value: Any) -> str:
         if not isinstance(value, str) or len(value) != 43 or "=" in value:
             raise PairingError("A valid Ed25519 mobile public key is required")
@@ -108,8 +118,13 @@ class PairingCoordinator:
     def create_session(
         self, endpoint_url: str, ttl_seconds: int = _DEFAULT_TTL_SECONDS,
         *, desktop_identity: dict[str, Any] | None = None,
+        tls_cert_fingerprint: str | None = None,
     ) -> dict[str, Any]:
         endpoint = self._validate_endpoint(endpoint_url)
+        cert_fingerprint = (
+            self._validate_cert_fingerprint(tls_cert_fingerprint)
+            if tls_cert_fingerprint is not None else None
+        )
         if not isinstance(desktop_identity, dict):
             raise PairingError("An initialized desktop identity is required for QR pairing")
         identity_id = desktop_identity.get("identity_id")
@@ -159,7 +174,7 @@ class PairingCoordinator:
                 "credentials": None,
                 "result_consumed": False,
             }
-        return {
+        payload = {
             "version": 2,
             "type": "voiceassistant_mobile_pairing",
             "endpoint": endpoint,
@@ -168,6 +183,13 @@ class PairingCoordinator:
             "expires_at": datetime.fromtimestamp(expires_utc, timezone.utc).isoformat(),
             "desktop_identity": public_identity,
         }
+        # When the desktop serves its own self-signed certificate, publish its
+        # SHA-256 fingerprint so the phone pins exactly that certificate (no CA,
+        # no manual install). Omitted for CA-trusted / reverse-proxy endpoints,
+        # where the phone falls back to normal certificate validation.
+        if cert_fingerprint is not None:
+            payload["tls_cert_fingerprint"] = cert_fingerprint
+        return payload
 
     def _get_session(self, session_id: str, secret: str) -> dict[str, Any]:
         identifier = str(session_id or "").strip().lower()

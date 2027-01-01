@@ -386,6 +386,52 @@ class OutcomeCompiler:
             }
 
         # --- Skill pack outcomes (Browser / Office / VS Code) ---
+        # Play a song / video on YouTube (deterministic -> youtube_player plugin).
+        # Catches "play <title> song on youtube", "play <title> music", etc. without
+        # waiting on the local LLM (which otherwise just replies with manual steps).
+        # Roleplay / game phrasings ("play with my son", "let's play") are excluded.
+        if (
+            re.search(r"\bplay\b", low)
+            and any(w in low for w in (
+                "youtube", "song", "music", "video", "gaana", "gana",
+                "track", "playlist", "spotify", " yt ",
+            ))
+            and not any(p in low for p in (
+                "play with", "let's play", "lets play",
+                "play a game", "play game", "playing with",
+            ))
+        ):
+            q = re.sub(
+                r"^\s*(?:can\s+you\s+|could\s+you\s+|please\s+|pls\s+|hey\s+|ok\s+|okay\s+)?"
+                r"(?:youtube\s+|yt\s+)?play\s+",
+                "", g, flags=re.I,
+            )
+            # Drop a leading filler like "a song", "me a song", "the video",
+            # "some music" (article + media noun together, so an artist name such
+            # as "The Weeknd" is never mis-stripped).
+            q = re.sub(
+                r"^(?:me\s+)?(?:a|an|the|some)\s+(?:song|songs|video|videos|music|track|playlist|gaana|gana)\s+",
+                "", q, flags=re.I,
+            )
+            # Drop a trailing platform qualifier ("... on youtube", "... on spotify").
+            q = re.sub(r"\b(?:on\s+)?(?:youtube|spotify|yt)\b.*$", "", q, flags=re.I)
+            q = q.strip(" .,-\t")
+            if q:
+                action = "search" if re.search(r"\b(search|find|look\s+up)\b", low) else "play"
+                return {
+                    "goal": g,
+                    "needs_confirmation": False,
+                    "source": "outcome_compiler",
+                    "steps": [{
+                        "id": 1,
+                        "title": f"Play on YouTube: {q}",
+                        "tool": "youtube_player",
+                        "arguments": {"query": q, "action": action},
+                        "risk": "low",
+                        "success_check": {"type": "always_true"},
+                    }],
+                }
+
         # Browser: open URL
         m = re.search(
             r"(?:open|go\s+to|browse)\s+(https?://\S+|www\.\S+)",

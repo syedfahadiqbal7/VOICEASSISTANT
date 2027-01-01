@@ -117,4 +117,35 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test('QR pairing rejects an invalid TLS certificate fingerprint', () async {
+    final publicBytes = List<int>.generate(32, (index) => index);
+    final publicKey = base64Url.encode(publicBytes).replaceAll('=', '');
+    final digest = await Sha256().hash(publicBytes);
+    final fingerprint = digest.bytes
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+        .join();
+    final payload = jsonEncode({
+      'type': 'voiceassistant_mobile_pairing',
+      'version': 2,
+      'endpoint': 'https://192.168.1.118:8765',
+      'session_id': '0123456789abcdef0123456789abcdef',
+      'secret': '01234567890123456789012345678901',
+      'expires_at': '2099-01-01T00:00:00+00:00',
+      'desktop_identity': {
+        'identity_id': 'a' * 32,
+        'algorithm': 'Ed25519',
+        'public_key': publicKey,
+        'fingerprint_sha256': fingerprint,
+      },
+      'tls_cert_fingerprint': 'not-a-valid-fingerprint',
+    });
+
+    final service = WebSocketService();
+    await expectLater(
+      service.pairFromQr(payload, deviceName: 'My phone'),
+      throwsFormatException,
+    );
+    service.dispose();
+  });
 }
