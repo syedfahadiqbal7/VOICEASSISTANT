@@ -24,7 +24,7 @@ pyautogui>=0.9.54
 pygetwindow>=0.0.9; platform_system == "Windows"
 
 # OCR, documents, spreadsheets, PDF and media plugins
-pytesseract>=0.3.10
+pytesseract>=0.3.13
 Pillow>=10.0
 qrcode[pil]>=8.2,<9
 openpyxl>=3.1.5
